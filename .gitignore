@@ -1,6 +1,8 @@
 # Build outputs and compiler intermediate files
 bin/
 out/
+dist/
+release/
 units/
 Temp/
 *.exe
