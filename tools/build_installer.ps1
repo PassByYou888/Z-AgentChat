@@ -1,4 +1,4 @@
-# Z-AgentChat 2.0 Windows 安装程序构建脚本
+# Z-AgentChat 2.1 Windows 安装程序构建脚本
 # 用法：pwsh -File tools\build_installer.ps1 [-Iscc <ISCC.exe>] [-OutDir <输出目录>] [-PortableZip]
 # ISCC.exe 可通过 -Iscc 参数或环境变量 INNO_SETUP_ISCC 指定；未指定时从 PATH 中查找 ISCC.exe。
 param(
@@ -27,7 +27,7 @@ $iss = Join-Path $RepoRoot 'installer\ZAgentChat.iss'
 & $Iscc "/DStageDir=$stage" "/DOutputDir=$OutDir" $iss
 if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
 
-$setup = Join-Path $OutDir 'ZAgentChat-Setup-2.0.0.exe'
+$setup = Join-Path $OutDir 'ZAgentChat-Setup-2.1.0.exe'
 if (-not (Test-Path -LiteralPath $setup)) { throw "installer not produced: $setup" }
 Get-Item -LiteralPath $setup | Select-Object FullName, Length, LastWriteTime | Format-List
 
@@ -38,7 +38,7 @@ if ($PortableZip) {
   Copy-Item -Path (Join-Path $stage '*') -Destination $portableRoot -Recurse -Force
   New-Item -ItemType Directory -Path (Join-Path $portableRoot 'src') -Force | Out-Null
   Copy-Item -Path (Join-Path $RepoRoot 'src\*') -Destination (Join-Path $portableRoot 'src') -Recurse -Force
-  $zip = Join-Path $OutDir 'zagentchat-win64-v2.0.0-portable.zip'
+  $zip = Join-Path $OutDir 'zagentchat-win64-v2.1.0-portable.zip'
   if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
   Compress-Archive -Path (Join-Path $portableRoot '*') -DestinationPath $zip -CompressionLevel Optimal
   Get-Item -LiteralPath $zip | Select-Object FullName, Length, LastWriteTime | Format-List
