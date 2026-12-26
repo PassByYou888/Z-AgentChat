@@ -1,4 +1,4 @@
-# Z-AgentChat 2.0 安装包运行时装配脚本
+# Z-AgentChat 3.0 安装包运行时装配脚本
 # 用法：pwsh -File tools\stage_runtime.ps1 [-BinDir <构建目录>] [-StageDir <暂存目录>]
 # 说明：内置运行时（Python 嵌入版、llama.cpp llama-server、Z-AgentHub 运行时快照）
 #       为第三方组件，不随源码仓库分发，仅由本脚本装配进安装包。
@@ -22,6 +22,15 @@ $stageRuntime = Join-Path $StageDir 'runtime'
 New-Item -ItemType Directory -Path $stageRuntime -Force | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $StageDir 'zagentchat.exe') -Force
+
+# Application icon and brand asset (window icon + installer + shortcuts)
+$assetsDst = Join-Path $StageDir 'assets'
+New-Item -ItemType Directory -Path $assetsDst -Force | Out-Null
+foreach ($asset in 'zagentchat.ico', 'zagentchat-256.png') {
+  $assetSrc = Join-Path $RepoRoot ('assets\' + $asset)
+  if (-not (Test-Path -LiteralPath $assetSrc)) { throw "missing icon asset: $assetSrc" }
+  Copy-Item -LiteralPath $assetSrc -Destination (Join-Path $assetsDst $asset) -Force
+}
 
 foreach ($part in 'python', 'llama') {
   $src = Join-Path $runtimeSrc $part

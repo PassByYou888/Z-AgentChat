@@ -8,9 +8,9 @@
 #endif
 
 #define MyAppName "Z-AgentChat"
-#define MyAppVersion "2.1.0"
+#define MyAppVersion "3.0.0"
 #define MyAppPublisher "PassByYou888"
-#define MyAppURL "https://zpascal.net/z-agentchat.html"
+#define MyAppURL "https://zpascal.net/project.html?id=z-agentchat"
 #define MyAppExeName "zagentchat.exe"
 
 [Setup]
@@ -38,13 +38,14 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 UninstallDisplayName=Z-AgentChat
-UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayIcon={app}\assets\zagentchat.ico
+SetupIconFile={#StageDir}\assets\zagentchat.ico
 CloseApplications=yes
 SetupLogging=yes
 UsePreviousAppDir=yes
 UsePreviousGroup=yes
 UsePreviousTasks=yes
-AppComments=基于 Z-AgentHub 智能体运行的本地 AI 对话工具，安装即用
+AppComments=基于 Z-AgentHub 智能体与本地 RAG 知识库运行的桌面 AI 对话工具，内置运行时，安装即用
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -54,6 +55,7 @@ Name: "desktopicon"; Description: "创建 Z-AgentChat 桌面快捷方式"; Group
 
 [Files]
 Source: "{#StageDir}\zagentchat.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "{#StageDir}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\README_en.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -61,17 +63,27 @@ Source: "{#StageDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignorever
 Source: "{#StageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Z-AgentChat"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
+Name: "{group}\Z-AgentChat"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\zagentchat.ico"
 Name: "{group}\卸载 Z-AgentChat"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Z-AgentChat"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\Z-AgentChat"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\zagentchat.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "立即启动 Z-AgentChat（首次启动会自动下载默认本地模型）"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "立即启动 Z-AgentChat（自动启动内置网关与知识库，首次启动按需下载本地模型）"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
+Type: filesandordirs; Name: "{app}\runtime\Z-AgentHub\.z_agenthub"
+Type: filesandordirs; Name: "{app}\runtime\Z-AgentHub\src"
+Type: dirifempty; Name: "{app}\runtime\Z-AgentHub"
+Type: dirifempty; Name: "{app}\runtime\python"
+Type: dirifempty; Name: "{app}\runtime\llama"
+Type: dirifempty; Name: "{app}\runtime"
+Type: dirifempty; Name: "{app}\data\rag\converted"
+Type: dirifempty; Name: "{app}\data\rag"
 Type: dirifempty; Name: "{app}\data\logs"
 Type: dirifempty; Name: "{app}\data\sessions"
 Type: dirifempty; Name: "{app}\data"
+Type: dirifempty; Name: "{app}\assets"
+Type: dirifempty; Name: "{app}"
 
 [Code]
 function InitializeSetup(): Boolean;
