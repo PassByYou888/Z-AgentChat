@@ -2,12 +2,19 @@
 
 Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：用 **Lazarus + Free Pascal（LCL）** 编写，安装后点开即自动启动内置的 **Z-AgentHub 智能体运行时、本地 RAG 知识库与本地模型推理服务**，不需要用户手动配置环境、命令行或模型路径；日常对话、拖入代码文件/粘贴截图、图片识别、智能体工具调用与本地知识检索都能在同一个原生窗口里完成。
 
-- 版本：**3.0.0**（Ember & Slate 全新界面系统 + 独立应用图标 + 知识库 RAG 工作区 + 一键安装内置 Hub/RAG）
+- 版本：**3.1.0**（Ember & Slate 全新界面系统 + 独立应用图标 + 知识库 RAG 工作区 + ZSearch Studio 智能联网搜索联动 + 一键安装内置 Hub/RAG/ZSearch）
 - 语言与框架：Object Pascal（Lazarus / FPC 3.2.2，LCL）
 - 界面：`.lfm` 窗体设计文件 + `.pas` 成对实现，原生控件 + 双缓冲 GDI 自绘主界面
 - 后台：内置 Z-AgentHub 中转网关（OpenAI 兼容 `/v1/models`、`/v1/chat/completions`）、MCP 智能体工具循环与本地 RAG 检索（`/v1/rag/status`、`/v1/rag/search`）
 - 数据：纯本地 JSON / INI，无数据库、无遥测
 - 许可：MIT License（见 `LICENSE`）
+
+## v3.1 更新重点
+
+- **与 ZSearch Studio 双向联动**：顶栏新增「联网·自动 / 总是 / 关闭」胶囊；对话发送时由本地/DeepSeek 模型判断是否需要联网，需要时后台调用本机 ZSearch Studio 的 CLI、14 引擎插件、边搜边爬与反馈过滤链，按问题规划多条检索式并选源，再把带编号的来源上下文注入回答，卡片显示「已联网搜索 · N 条来源」徽标与 `[1][2]` 引用；点击徽标可反向打开 ZSearch Studio 并带入检索词。
+- **ZSearch 联动设置**：设置对话框新增「ZSearch 联动…」入口（独立 `.lfm + .pas` 窗体），可配置联网模式、ZSearch 可执行文件路径（支持自动探测安装目录、同目录 `zsearch\app\zsearch.exe`、环境变量 `ZSEARCH_EXE` 与卸载注册表）、引擎覆盖与超时；命令面板 `Ctrl K` 新增「ZSearch 联动设置…」「打开 ZSearch Studio」。
+- **开箱即用整合安装包**：`ZAgentChat-Setup-3.1.0.exe` 内置 ZSearch Studio（主程序、启动器、搜索内核、内置运行时与文档），安装后本机对话即可直接触发深度搜索；ZSearch Studio 另有独立安装包 `ZSearchStudio-Setup-1.3.0.exe`，可单装或与 Z-AgentChat 联动。
+- **命令行诊断与自测**：新增 `--search-probe="问题"` 实跑诊断（输出 planner、queries、engines、sources 与引用上下文）；`--smoke` 扩展至 119 项离线检查（含联网模式解析、引擎白名单、启发式触发、LLM JSON 解析与设置持久化）。
 
 ## v3.0 更新重点
 
@@ -17,7 +24,7 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：
 - **聊天自动引用知识库**：顶栏“知识库”开关默认打开；每次发送前通过内置 Hub 的 `/v1/rag/search` 取 TopK 片段注入当前用户消息，回答卡片显示 `已参考知识库 · 《文档标题》`；点击检索命中可复制出处。
 - **命令面板（Ctrl K）**：快速新建对话、切换知识库、导入文档、打开模型中心/设置、开关智能体/知识库增强、切换主题，并可按关键词搜索历史会话。
 - **独立应用图标**：新增 `assets/zagentchat.ico`（16–256 多尺寸）与 1024px 母版，已嵌入 exe 资源、窗口图标、安装器、快捷方式与卸载项。
-- **一键安装包升级**：`ZAgentChat-Setup-3.0.0.exe` 内置 Python 3.12、Z-AgentHub（含 RAG 与 `rag_cli.py`）、llama.cpp 与模型下载器；默认配置启用本地 RAG，安装后自动启动网关、知识库与本地模型，无需用户配置环境。
+- **一键安装包升级**：`ZAgentChat-Setup-3.1.0.exe` 内置 Python 3.12、Z-AgentHub（含 RAG 与 `rag_cli.py`）、llama.cpp 与模型下载器；默认配置启用本地 RAG，安装后自动启动网关、知识库与本地模型，无需用户配置环境。
 - **保留 v2.1 全部能力**：拖放/粘贴/选择文件与图片、LingoFuse 扩展名白名单、流式对话与 Markdown、多会话管理、模型中心、DeepSeek/OpenAI 账号、离线 97 项自检。
 
 ## 开箱即用：启动后自动发生什么
@@ -41,7 +48,7 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：
 - **多会话管理**：左侧会话列表、搜索过滤、新建、切换、悬停删除，标题自动取自首条消息或首个附件，重启后自动恢复附件与消息。
 - **浅色 / 深色主题**：Ember & Slate 语义色板（浅色暖羊皮纸 / 深色暖黑 + 余烬橙）一键切换，窗口客户区全部自绘、统一配色。
 - **设置对话框**：网关、API Key、默认模型、测试连接、自动化开关（自动启动 / 智能体 / 自动下载默认模型 / 使用外部本地服务）、外部服务地址、DeepSeek / OpenAI 的 Key、模型与接口地址、历史条数、超时、主题、系统提示词；保存后按需自动重启托管运行时。
-- **命令行模式**：`--smoke`（97 项离线自测）、`--ask` 单次问答、`--list-models`、`--models`、`--download-model=<id>`、`--runtime-status`、`--demo-shot` 生成演示界面截图（支持 `--demo-empty`、`--demo-kb`、`--demo-cmd`）。
+- **命令行模式**：`--smoke`（119 项离线自测）、`--ask` 单次问答、`--list-models`、`--models`、`--download-model=<id>`、`--runtime-status`、`--demo-shot` 生成演示界面截图（支持 `--demo-empty`、`--demo-kb`、`--demo-cmd`）。
 
 ## 附件类型白名单
 
@@ -57,7 +64,7 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：
 
 ## 安装与使用（Windows x64）
 
-1. 从发布页下载安装包 `ZAgentChat-Setup-3.0.0.exe`（GitHub Releases、Gitee Releases 或 zpascal.net 运营站项目页），双击按向导安装；默认安装到当前用户目录 `%LOCALAPPDATA%\Programs\Z-AgentChat`，无需管理员权限。
+1. 从发布页下载安装包 `ZAgentChat-Setup-3.1.0.exe`（GitHub Releases、Gitee Releases 或 zpascal.net 运营站项目页），双击按向导安装；默认安装到当前用户目录 `%LOCALAPPDATA%\Programs\Z-AgentChat`，无需管理员权限。
 2. 安装向导结束后取消或勾选“立即启动 Z-AgentChat”，程序会自动完成运行时与默认模型准备（首次下载约 610 MB，取决于网速；之后启动仅需数秒）。
 3. 在输入框直接提问，`Enter` 发送、`Shift+Enter` 换行；拖入代码/配置文件或 `Ctrl+V` 粘贴截图，附件会显示在输入框上方；需要识图时切换到带“识图”标记的模型（如 Qwen3-VL 4B）。左侧 Rail 切到“知识库”可导入文档并检索；`Ctrl K` 打开命令面板。
 4. 想用云端大模型：打开“设置”，填入 DeepSeek 或 OpenAI 的 API Key（可选模型名与接口地址），保存后自动重启网关，在顶栏模型胶囊里选择对应模型即可。
@@ -93,6 +100,14 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：
 命令面板（`--demo-cmd`）：
 
 ![Z-AgentChat 命令面板](docs/screenshots/zagentchat_command.png)
+
+ZSearch Studio 对话联动实跑（本地模型自动判断联网 → ZSearch 多引擎检索 → 回答带「已联网搜索 · 3 条来源」徽标与编号引用）：
+
+![Z-AgentChat 联网搜索联动](docs/screenshots/zagentchat_search_live.png)
+
+从 ZSearch Studio 带走当前输入（`--prefill`，不自动发送）：
+
+![Z-AgentChat prefill](docs/screenshots/zagentchat_search_prefill.png)
 
 ## 架构
 
@@ -189,8 +204,8 @@ cd src; lazbuild --bm=Release zagentchat.lpi
 pwsh -File tools\stage_runtime.ps1
 # 2. 调用 Inno Setup 7 生成单文件安装程序到 Temp\release，同时可选生成便携 zip
 pwsh -File tools\build_installer.ps1 -Iscc "ISCC.exe" -PortableZip
-# 产物：Temp\release\ZAgentChat-Setup-3.0.0.exe
-#       Temp\release\zagentchat-win64-v3.0.0-portable.zip
+# 产物：Temp\release\ZAgentChat-Setup-3.1.0.exe
+#       Temp\release\zagentchat-win64-v3.1.0-portable.zip
 ```
 
 安装程序为每个当前用户安装（`PrivilegesRequired=lowest`），文件清单见 `installer\ZAgentChat.iss`。
@@ -203,7 +218,8 @@ pwsh -File tools\build_installer.ps1 -Iscc "ISCC.exe" -PortableZip
 - `--models`：列出内置 GGUF 模型目录（默认模型、识图标记、体积）。
 - `--download-model=<id>`：把目录中的模型下载到当前数据目录 `data\models`。
 - `--runtime-status`：打印内置运行时组件是否存在、模型目录与本地模型列表。
-- `--smoke`：内置离线自测（97 项检查，不访问网络）。
+- `--smoke`：内置离线自测（119 项检查，不访问网络）。
+- `--search-probe="问题" [--mode=auto|always|off] [--exe=路径] [--timeout=秒] [--context-out=文件]`：真实调用 ZSearch 联动链做诊断，打印 planner、检索式、引擎、来源与引用上下文。
 - `--demo-shot=out.png --theme=light|dark [--demo-empty] [--demo-kb] [--demo-cmd]`：生成指定主题/状态的演示界面截图。
 - `--version` / `--help`：显示版本与用法。
 
@@ -218,8 +234,8 @@ bin\zagentchat.exe --demo-shot=shot.png --theme=dark
 
 ## 数据与配置
 
-- `data/settings.ini`：UTF-8 键值文件。基础项：`base_url`、`api_key`、`model`、`theme`、`system_prompt`、`history_limit`、`timeout_sec`；自动化项：`auto_start`、`agent_mode`、`auto_download_model`、`local_model_file`、`llama_port`（默认 18080）、`llama_context`（默认 8192）、`use_external_local`、`external_local_url`、`models_dir`；云端账号：`deepseek_key`、`deepseek_model`（默认 `deepseek-chat`）、`openai_key`、`openai_base`、`openai_model`（默认 `gpt-4o-mini`）。
-- `data/sessions/<会话id>.json`：每条会话一个 JSON 文件，记录标题、创建/更新时间与消息数组；每条消息可带 `images` 与 `files`（`name/ext/lang/size/truncated/content`），以及 `rag_note` / `rag_context` 引用溯源信息。
+- `data/settings.ini`：UTF-8 键值文件。基础项：`base_url`、`api_key`、`model`、`theme`、`system_prompt`、`history_limit`、`timeout_sec`；ZSearch 联动项：`zsearch_mode`（`auto`/`always`/`off`）、`zsearch_exe`、`zsearch_engines`、`zsearch_timeout`；自动化项：`auto_start`、`agent_mode`、`auto_download_model`、`local_model_file`、`llama_port`（默认 18080）、`llama_context`（默认 8192）、`use_external_local`、`external_local_url`、`models_dir`；云端账号：`deepseek_key`、`deepseek_model`（默认 `deepseek-chat`）、`openai_key`、`openai_base`、`openai_model`（默认 `gpt-4o-mini`）。
+- `data/sessions/<会话id>.json`：每条会话一个 JSON 文件，记录标题、创建/更新时间与消息数组；每条消息可带 `images` 与 `files`（`name/ext/lang/size/truncated/content`），以及 `rag_note` / `rag_context` 引用溯源信息；联网回答还带 `search_note` / `search_context` / `search_query`。
 - `data/rag/`：内置 RAG 知识库的本地 JSON 索引（文档、分块、向量与元数据），与 `data/settings.ini` 中的 `rag_auto` 开关配合工作。
 - `data/models/*.gguf`：本地模型文件；删除某个模型只需在“模型中心”选中后删除。
 - `data/logs/`：`relay.log`、`llama-server.log`、`run_relay.cmd`、`run_llama.cmd`、`relay.pid`、`llama.pid`，排查启动问题时可查看。
@@ -237,7 +253,7 @@ Z-AgentChat 只依赖 OpenAI 兼容端点，任何兼容实现都可以作为后
 
 ## 平台兼容性
 
-- **Windows x64 + FPC 3.2.2**：v3.0 完成 Release 构建、`--smoke` 97/97、6 张真实客户区截图、安装包构建与静默安装实测、安装目录内置 Hub/RAG 导入检索删除端到端验证；v2.1/v2.0 已验证本地网关文本与视觉问答、智能体 MCP 工具调用、模型下载与卸载流程。
+- **Windows x64 + FPC 3.2.2**：v3.1 完成 Release 构建、`--smoke` 119/119 离线检查、`--search-probe` 真实本地模型规划与 ZSearch CLI 检索、GUI 实跑对话联网搜索（回答卡片带来源徽标与 `[1][2][3]` 引用）、安装包构建与静默安装实测；v3.0 已验证 97/97、6 张真实客户区截图与安装目录内置 Hub/RAG 端到端流程。v2.1/v2.0 已验证本地网关文本与视觉问答、智能体 MCP 工具调用、模型下载与卸载流程。
 - **Linux x86_64**：v1.0 曾通过 FPC 直接编译与 Xvfb 下出图；**v2 新增的运行时托管与安装包流程尚未在 Linux 上实测**，仅 Windows 为受支持平台。
 - 拖放/粘贴/文件对话框的自动化点击回归尚未纳入脚本，只做了编译路径与离线检查；详情见 `PLATFORM_COMPATIBILITY.md` 与 `docs/verification.md`。
 
@@ -250,7 +266,8 @@ Z-AgentChat 只依赖 OpenAI 兼容端点，任何兼容实现都可以作为后
    - Z-AgentHub 运行时快照（作者本人的 Z 系 MIT 项目源码），提供网关、MCP 工具循环与本地 RAG 检索。
 3. 模型权重：程序自身不内置任何模型；目录中的 Qwen3 系列 GGUF 由用户点击下载后从 ModelScope / Hugging Face 获取，遵循各自模型许可（Qwen3 系列为 Apache-2.0），下载后存放在用户本机 `data\models`。
 4. 隐私与合规：对话内容只发往用户自己配置的本地或云端接口；程序无遥测、无自动上传。云端 API Key 仅保存在本机 `data\settings.ini` 并以环境变量传给内置网关进程。
-5. 风险披露：模型输出可能存在错误或不当内容，不构成专业意见；作者不对因使用本工具、第三方运行时或所连接模型产生的任何直接或间接损失负责。
+5. 安装包内嵌的 ZSearch Studio（不进入源码仓库）：ZSearch Studio 主程序/启动器、搜索内核与内置运行时，均来自作者本人的 Z 系 MIT 项目；对外 Release 只发布安装程序。
+6. 风险披露：模型输出可能存在错误或不当内容，不构成专业意见；作者不对因使用本工具、第三方运行时或所连接模型产生的任何直接或间接损失负责。
 
 ## 已知边界与后续
 
@@ -262,9 +279,9 @@ Z-AgentChat 只依赖 OpenAI 兼容端点，任何兼容实现都可以作为后
 
 ## 文档索引
 
-- `docs/architecture.md`：v3.0 模块划分、附件注入、RAG 引用流程、自动引导流程与关键实现。
-- `docs/UI_DESIGN.md`：Ember & Slate 设计系统、布局、组件状态、交互与截图。
-- `docs/verification.md`：v3.0 与历史版本的实测记录与命令。
+- `docs/architecture.md`：v3.1 模块划分、附件注入、RAG 引用流程、ZSearch 联网联动流程、自动引导流程与关键实现。
+- `docs/UI_DESIGN.md`：Ember & Slate 设计系统、布局、ZSearch 联动控件、组件状态、交互与截图。
+- `docs/verification.md`：v3.1、v3.0 与历史版本的实测记录与命令。
 - `PLATFORM_COMPATIBILITY.md`：平台兼容性等级与边界。
 - `THIRD_PARTY_NOTICES.md`：第三方组件归属与许可声明。
 - `llms.txt`：给大模型阅读的精简说明。

@@ -2,7 +2,7 @@
 
 Z-AgentChat is a **ready-to-use desktop AI chat and knowledge workbench** written in **Lazarus + Free Pascal (LCL)**. After installation, launching the app automatically starts a bundled **Z-AgentHub agent runtime, local RAG knowledge base and local model server** — no manual environment setup, command line, or model path configuration is needed. Everyday chat, drag-and-drop code files, pasted screenshots, image understanding, agent tool calling and local knowledge retrieval all happen in one native window.
 
-- Version: **3.0.0** (Ember & Slate UI system + dedicated app icon + RAG knowledge workspace + one-click installer with bundled Hub/RAG)
+- Version: **3.1.0** (Ember & Slate UI system + dedicated app icon + RAG knowledge workspace + one-click installer with bundled Hub/RAG)
 - Language / framework: Object Pascal (Lazarus / FPC 3.2.2, LCL)
 - UI: paired `.lfm` forms + `.pas` code; native controls with a double-buffered GDI custom-drawn main window
 - Backend: bundled Z-AgentHub relay (OpenAI-compatible `/v1/models`, `/v1/chat/completions`), MCP agent tool loop and local RAG retrieval (`/v1/rag/status`, `/v1/rag/search`)
@@ -17,7 +17,7 @@ Z-AgentChat is a **ready-to-use desktop AI chat and knowledge workbench** writte
 - **Automatic RAG citations in chat**: the top-bar Knowledge toggle is on by default; each send fetches TopK snippets from `/v1/rag/search`, injects them into the latest user message and shows `Referenced knowledge · <title>` on the answer card. Clicking a search hit copies its source citation.
 - **Command palette (Ctrl K)**: new chat, switch to knowledge, import documents, open Model Center/Settings, toggle Agent/Knowledge, switch theme, plus keyword search over session titles.
 - **Dedicated app icon**: multi-size `assets/zagentchat.ico` (16–256) and a 1024px master, embedded in the exe resource, window icon, installer, shortcuts and uninstall entry.
-- **One-click installer**: `ZAgentChat-Setup-3.0.0.exe` bundles Python 3.12, Z-AgentHub (including RAG and `rag_cli.py`), llama.cpp and the model downloader; local RAG is enabled by default and starts with the gateway and model server.
+- **One-click installer**: `ZAgentChat-Setup-3.1.0.exe` bundles Python 3.12, Z-AgentHub (including RAG and `rag_cli.py`), llama.cpp and the model downloader; local RAG is enabled by default and starts with the gateway and model server.
 - **All 2.1 capabilities retained**: drag/drop/paste/select files and images, LingoFuse extension whitelist, streaming chat and Markdown, session management, Model Center, DeepSeek/OpenAI accounts and 97 offline self-test checks.
 
 ## Zero-config first launch
@@ -41,7 +41,7 @@ Z-AgentChat is a **ready-to-use desktop AI chat and knowledge workbench** writte
 - **Sessions**: sidebar list, search filter, create / switch / hover delete, automatic titles from the first message or attachment, restored with attachments after restart.
 - **Light / dark themes**: Ember & Slate semantic palette (warm paper / warm black with ember orange), one-click toggle across the custom-drawn window.
 - **Settings dialog**: gateway, API key, default model, connection test, automation toggles (auto start / agent mode / auto download default model / use external local service), external local URL, DeepSeek / OpenAI keys, models and base URLs, history limit, timeout, theme, system prompt.
-- **CLI modes**: `--smoke` (97 offline checks), `--ask`, `--list-models`, `--models`, `--download-model=<id>`, `--runtime-status`, `--demo-shot` (with `--demo-empty`, `--demo-kb`, `--demo-cmd`).
+- **CLI modes**: `--smoke` (119 offline checks), `--ask`, `--list-models`, `--models`, `--download-model=<id>`, `--runtime-status`, `--demo-shot` (with `--demo-empty`, `--demo-kb`, `--demo-cmd`).
 
 ## Attachment whitelist
 
@@ -57,7 +57,7 @@ Text/code files: first 256 KB read, 16 MB limit, strict UTF-8 with GBK fallback,
 
 ## Install (Windows x64)
 
-1. Download `ZAgentChat-Setup-3.0.0.exe` from GitHub Releases, Gitee Releases or the zpascal.net project page and run the wizard. It installs per-user to `%LOCALAPPDATA%\Programs\Z-AgentChat` (no admin rights required).
+1. Download `ZAgentChat-Setup-3.1.0.exe` from GitHub Releases, Gitee Releases or the zpascal.net project page and run the wizard. It installs per-user to `%LOCALAPPDATA%\Programs\Z-AgentChat` (no admin rights required).
 2. Keep “Launch Z-AgentChat” checked or start it from the Start menu. The first run prepares the runtime and default model automatically (about 610 MB download; later starts take seconds).
 3. Type in the input box: `Enter` sends, `Shift+Enter` inserts a newline. Drag code/config files or paste screenshots with `Ctrl+V`; attachments appear above the input box. For images switch to a model marked as vision (e.g. Qwen3-VL 4B). Switch to Knowledge on the rail to import documents; press `Ctrl K` for the command palette.
 4. To use cloud models, open Settings and fill in your DeepSeek or OpenAI API key (optional model / base URL), save, then pick the model from the top-bar model chip.
@@ -135,8 +135,8 @@ Development runtime goes into `bin/runtime/` (not committed to the source reposi
 ```powershell
 pwsh -File tools\stage_runtime.ps1
 pwsh -File tools\build_installer.ps1 -Iscc "ISCC.exe" -PortableZip
-# outputs: Temp\release\ZAgentChat-Setup-3.0.0.exe
-#          Temp\release\zagentchat-win64-v3.0.0-portable.zip
+# outputs: Temp\release\ZAgentChat-Setup-3.1.0.exe
+#          Temp\release\zagentchat-win64-v3.1.0-portable.zip
 ```
 
 The installer is per-user (`PrivilegesRequired=lowest`); file list lives in `installer\ZAgentChat.iss`.
@@ -149,7 +149,8 @@ The installer is per-user (`PrivilegesRequired=lowest`); file list lives in `ins
 - `--models`: list the built-in GGUF catalog.
 - `--download-model=<id>`: download a catalog model into `data\models`.
 - `--runtime-status`: show bundled runtime component status and local models.
-- `--smoke`: offline self test (97 checks).
+- `--smoke`: offline self test (119 checks).
+- `--search-probe="question" [--mode=auto|always|off] [--timeout=sec]`: run the real ZSearch linkage diagnostics.
 - `--demo-shot=out.png --theme=light|dark [--demo-empty]`: render demo screenshot.
 - `--version` / `--help`.
 
@@ -162,7 +163,7 @@ The installer is per-user (`PrivilegesRequired=lowest`); file list lives in `ins
 
 ## Platform compatibility
 
-- **Windows x64 + FPC 3.2.2**: v2.1 verified with Release build, `--smoke` 97/97, real text and vision Q&A through a local gateway, three real client-area screenshots and installer build. v2.0 verified auto bootstrap, real local chat, agent MCP tool call, model download, clean shutdown and install/uninstall.
+- **Windows x64 + FPC 3.2.2**: v3.1 verified with Release build, `--smoke` 119/119, live local-model search linkage and GUI citation badge; v2.1/v3.0 records still apply, real text and vision Q&A through a local gateway, three real client-area screenshots and installer build. v2.0 verified auto bootstrap, real local chat, agent MCP tool call, model download, clean shutdown and install/uninstall.
 - **Linux x86_64**: v1.0 was compiled with FPC and captured under Xvfb; the v2 runtime supervisor and installer flow are **not yet verified on Linux**. Only Windows is supported for v2.
 - Automated click regression for drag/drop, paste and file dialogs is not scripted yet; only compile paths and offline checks are covered.
 

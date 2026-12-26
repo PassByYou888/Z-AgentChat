@@ -1,3 +1,17 @@
+# 验证记录（v3.1.0）
+
+## v3.1.0 验证摘要
+
+- 版本：`bin\zagentchat.exe --version` 输出 `Z-AgentChat 3.1.0`。
+- 离线自测：`bin\zagentchat.exe --smoke` 输出 `SMOKE OK checks=119 failed=0`，退出码 0（新增 22 项搜索联动检查）。
+- CLI 真实探针（本地模型经网关）：`--search-probe="帮我搜索一下 Lazarus 3.2 的最新发布信息"` 返回 `ok=true skipped=false`，`planner=LLM 决策`，规划 3 条检索式，调度 bing/baidu/... 多引擎并生成带编号引用上下文。
+- 闲聊探针：`--search-probe="你好，今天心情不错"` 返回 `skipped=true`，不触发联网。
+- GUI 实跑：隔离目录配置本地模型 `local/qwen3-4b-instruct-2507` 后，输入搜索需求，界面显示「已联网搜索 · 3 条来源」徽标，回答正文带 `[1][2][3]` 引用；截图见 `docs/screenshots/zagentchat_search_live.png`。
+- 界面演示截图：`docs/screenshots/` 下 1220×820 浅色、深色、空状态、知识库工作区、命令面板截图已按 v3.1 更新。
+- 安装包：`ZAgentChat-Setup-3.1.0.exe`（55,265,803 字节，SHA-256 `C644116127CD0DB5CA5D01F8F0ACC9430DFB5335173F44DBB03DF5E4FCA672DD`）由 Inno Setup 7 构建，内置 ZSearch Studio 3.1 联动负载；在独立目录以 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=""` 静默试装成功，`zagentchat.exe --version` 输出 `Z-AgentChat 3.1.0`，`--smoke` 119/119 PASS，`--search-probe` 自动定位内置 `zsearch\app\zsearch.exe` 并返回 3 条来源，内置 ZSearch `--selftest` 输出 `RESULT OK`；开始菜单生成 Z-AgentChat、ZSearch Studio、使用手册与卸载入口。
+
+---
+
 # 验证记录（v3.0.0）
 
 本文件记录 Z-AgentChat 3.0.0 在本地 Windows x64（FPC 3.2.2 / Lazarus LCL，PowerShell 7）上的实测结果；未自动实测的路径如实列在“未覆盖”。v2.1.0 及更早版本记录保留在下文。

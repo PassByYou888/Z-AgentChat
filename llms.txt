@@ -5,7 +5,7 @@
 - Repository: https://github.com/PassByYou888/Z-AgentChat
 - Author: Lao Zhang (PassByYou888), QQ 600585
 - License: MIT (see LICENSE); bundled third-party runtime components are listed in THIRD_PARTY_NOTICES.md
-- Version: 3.0.0
+- Version: 3.1.0
 - Language: Object Pascal (Free Pascal 3.2.2 / Lazarus LCL)
 - Platform: Windows x64 verified (build, auto bootstrap, local chat, vision chat, agent MCP tool call, model download, RAG ingest/search/delete in the installed runtime, installer); Linux v2/v3 runtime supervision not verified
 
@@ -46,7 +46,7 @@
 - `src/ZAgentChat.Api.pas` — gateway client: SSE parser, TChatRequest, attachment + RAG context injection, model list.
 - `src/ZAgentChat.Store.pas` — session and settings persistence (including files and RAG citation fields).
 - `src/ZAgentChat.Types.pas`, `Markdown.pas`, `Theme.pas`, `ConsoleIO.pas`, `Utf8Fix.pas` — supporting units.
-- `src/ZAgentChat.Cli.pas` — CLI: --smoke (97 checks), --ask, --list-models, --models, --download-model, --runtime-status, --demo-shot (--demo-empty, --demo-kb, --demo-cmd).
+- `src/ZAgentChat.Cli.pas` — CLI: --smoke (119 checks), --ask, --list-models, --models, --download-model, --runtime-status, --demo-shot (--demo-empty, --demo-kb, --demo-cmd).
 - `src/zagentchat.rc` / `zagentchat.res`, `assets/zagentchat.ico`, `assets/zagentchat-1024.png`, `tools/make_icon.py` — icon pipeline.
 - `runtime_files/zagentchat_dl.py` — Python stdlib download helper; `runtime_files/z_agenthub.json` — bundled Z-AgentHub config (RAG enabled, store `../../data/rag`).
 - `tools/stage_runtime.ps1`, `tools/build_installer.ps1`, `installer/ZAgentChat.iss` — installer pipeline (3.0.0 outputs, icon assets, bundled Hub + RAG).
@@ -59,13 +59,13 @@
 - `zagentchat --models` — list built-in GGUF catalog.
 - `zagentchat --download-model=<id>` — download catalog model into data\models.
 - `zagentchat --runtime-status` — show bundled runtime status and local models.
-- `zagentchat --smoke` — 97 offline checks, exit 0 on success.
+- `zagentchat --smoke` — 119 offline checks, exit 0 on success.
 - `zagentchat --demo-shot=out.png --theme=light|dark [--demo-empty] [--demo-kb] [--demo-cmd]` — capture demo window screenshot.
 - `zagentchat --version` / `--help`.
 
 ## Verification summary
 
-- Windows x64 + FPC 3.2.2: Release build OK; `--version` 3.0.0; `--smoke` 97/97; six 1220×820 real client-area screenshots reviewed (light, dark, empty, knowledge light/dark, command palette); installer 3.0.0 built and silently installed; installed `--version`/`--smoke` OK; installed bundled runtime RAG `/v1/rag/status` OK with store under `<install>/data/rag`, `rag_cli.py` ingest/docs/search/delete OK.
+- Windows x64 + FPC 3.2.2: Release build OK; `--version` 3.1.0; `--smoke` 119/119; six 1220×820 real client-area screenshots reviewed (light, dark, empty, knowledge light/dark, command palette); installer 3.0.0 built and silently installed; installed `--version`/`--smoke` OK; installed bundled runtime RAG `/v1/rag/status` OK with store under `<install>/data/rag`, `rag_cli.py` ingest/docs/search/delete OK.
 - v2.1 history: local gateway text and vision Q&A on 19100.
 - v2.0 history: auto bootstrap started llama-server + Z-AgentHub relay; 28 MCP tools; local Qwen3 0.6B chat and agent tool call OK; model download OK; managed processes cleaned on exit; installer built, installed and uninstalled.
 - Linux v1.0 was verified earlier; v2/v3 runtime/installer flow not verified on Linux.
@@ -76,3 +76,10 @@
 - PLATFORM_COMPATIBILITY.md, THIRD_PARTY_NOTICES.md
 - docs/architecture.md, docs/UI_DESIGN.md, docs/verification.md
 - Screenshots: docs/screenshots/zagentchat_light.png, zagentchat_dark.png, zagentchat_empty.png, zagentchat_knowledge.png, zagentchat_knowledge_dark.png, zagentchat_command.png
+## ZSearch integration (3.1)
+
+- `ZAgentChat.Search.pas`: search mode (`auto/always/off`), LLM planner (`need_search/queries/engines/reason`), heuristic fallback, ZSearch executable locator, CLI runner (`zsearch.exe --cli --query=... --out=...`), numbered citation context, background job thread.
+- `ZAgentChat.SearchConfigForm.pas/.lfm`: search linkage settings dialog.
+- Top bar `联网·自动/总是/关闭` chip; answer badges `已联网搜索 · N 条来源`; clicking badge opens ZSearch Studio with the query; `--prefill` entry from ZSearch.
+- CLI: `--search-probe="question"`; `--smoke` 119 offline checks.
+- Installer 3.1.0 bundles ZSearch Studio under `zsearch/`.

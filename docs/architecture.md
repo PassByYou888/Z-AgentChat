@@ -109,3 +109,16 @@
 - `DrawCommandPalette` 绘制 620px 面板与最多 9 条结果；`RebuildCommandItems` 生成固定动作并按空格分词追加会话匹配；原生 `EdCommand` 承担输入与键盘导航。
 - 知识库模式隐藏原生 `EditSearch` 与聊天输入坞，避免原生控件与知识库面板重叠；`SwitchWorkMode` 切换 Rail 选中态与页签内容。
 - 图标资源：`src/zagentchat.rc` 引用 `../assets/zagentchat.ico`，`windres` 生成 `src/zagentchat.res`，`zagentchat.lpr` 通过 `{$R zagentchat.res}` 链接进 exe；运行时 `ApplyIcon` 加载 `assets/zagentchat.ico` 设置窗口图标。
+
+
+## ZSearch 联网搜索联动（v3.1）
+
+- `src/ZAgentChat.Search.pas`（纯逻辑与线程，不含 LCL 控件）：
+  - `TSearchMode`（`smAuto`/`smAlways`/`smOff`）与 14 个已知引擎白名单；
+  - `SearchHeuristicShouldSearch` / `SearchDefaultEngines` / `SearchHeuristicPlan` 规则兜底；
+  - `PlanSearchWithLLM` 用当前模型生成 JSON `need_search/queries/engines/reason`，`ParseSearchPlanJSON` 做容错解析、去 fence、过滤未知引擎、截断条数；
+  - `LocateZSearchExe` 按配置、`ZSEARCH_EXE`、安装目录、相邻仓库与卸载注册表定位；`RunZSearchCli` 调用 `zsearch.exe --cli` 并解析 `ok/error/items`；
+  - `TSearchJobThread` 在后台执行规划、检索、跨检索式 URL 去重，生成带编号的引用上下文 `Outcome.Context` 与 `Note`；
+  - `LaunchZSearchStudio` 通过 `ShellExecuteW` 打开 ZSearch Studio 的 `--live` 入口。
+- 主窗体通过 `TryStartSearchForMsg` / `OnSearchJobDone` 把搜索接在 RAG 之后、回答生成之前；聊天请求由 `ZAgentChat.Api` 把 `SearchContext` 注入用户消息，历史消息不回注旧搜索上下文。
+- 会话 JSON 持久化 `search_note/search_context/search_query`；设置 INI 持久化 `zsearch_mode/zsearch_exe/zsearch_engines/zsearch_timeout`。

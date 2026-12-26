@@ -4,7 +4,8 @@
 #       为第三方组件，不随源码仓库分发，仅由本脚本装配进安装包。
 param(
   [string]$BinDir = '',
-  [string]$StageDir = ''
+  [string]$StageDir = '',
+  [string]$ZSearchPayload = ''
 )
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -67,6 +68,22 @@ foreach ($doc in 'README.md', 'README_en.md', 'llms.txt', 'LICENSE', 'THIRD_PART
   $p = Join-Path $RepoRoot $doc
   if (Test-Path -LiteralPath $p) { Copy-Item -LiteralPath $p -Destination (Join-Path $StageDir $doc) -Force }
 }
+
+# ZSearch Studio payload (installed under zsearch\; the main app locates zsearch\app\zsearch.exe)
+if ([string]::IsNullOrEmpty($ZSearchPayload)) {
+  $candidates = @(
+    (Join-Path $RepoRoot 'dist\zsearch-payload'),
+    (Join-Path (Split-Path -Parent $RepoRoot) 'ZSearch-Studio\dist\stage\payload'),
+    $env:ZSEARCH_PAYLOAD
+  )
+  $ZSearchPayload = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'app\zsearch.exe')) } | Select-Object -First 1
+}
+if ([string]::IsNullOrEmpty($ZSearchPayload) -or -not (Test-Path -LiteralPath (Join-Path $ZSearchPayload 'app\zsearch.exe'))) {
+  throw 'missing ZSearch Studio payload: run ZSearch Studio build_installer.ps1 first or pass -ZSearchPayload <payload dir>'
+}
+$zsearchDst = Join-Path $StageDir 'zsearch'
+Copy-Item -LiteralPath $ZSearchPayload -Destination $zsearchDst -Recurse -Force
+Write-Output ("staged ZSearch payload from {0}" -f $ZSearchPayload)
 
 $total = (Get-ChildItem -LiteralPath $StageDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
 Write-Output ("staged: {0} ({1:N1} MB)" -f $StageDir, ($total / 1MB))

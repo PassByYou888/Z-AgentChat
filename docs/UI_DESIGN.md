@@ -1,4 +1,4 @@
-# Z-AgentChat v3.0 界面设计系统：Ember & Slate（余烬与岩板）
+# Z-AgentChat v3.1 界面设计系统：Ember & Slate（余烬与岩板）
 
 本文件说明 Z-AgentChat 3.0 的整套界面设计、设计理由、布局尺寸、组件状态与交互约定。v3.0 不是给 v2.1 换一套配色，而是围绕“打开就能用、长时间使用不累、每个动作都有明确反馈”的桌面工作台重新设计。
 
@@ -167,3 +167,12 @@
 命令面板：
 
 ![命令面板](screenshots/zagentchat_command.png)
+
+## ZSearch 联动界面（v3.1）
+
+- **顶栏联网胶囊**：位于「知识库」开关左侧，文案 `联网·自动` / `联网·总是` / `联网·关闭`，状态点区分启用且找到 ZSearch（Accent）、启用但未找到（Warn）、关闭（TextFaint）；点击循环切换并保存到 `zsearch_mode`。
+- **结果徽标**：用户消息下方显示 `已联网搜索 · N 条来源` 徽标，点击可打开 ZSearch Studio 并带入当前检索词；回答保留 `[1][2]` 编号引用格式。
+- **输入预填**：ZSearch Studio 顶栏「对话联动」通过 `--prefill=<query>` 启动 Z-AgentChat，输入框预填并提示按 Enter 发送，不自动发送。
+- **设置窗体**：底部「ZSearch 联动…」打开 `ZAgentChat.SearchConfigForm`（640×486，LCL 标准控件 + Ember & Slate 配色），管理联网模式、可执行文件路径、引擎覆盖与超时。
+- **命令面板**：新增「ZSearch 联动设置…」「打开 ZSearch Studio」两条命令。
+- **截图**：`docs/screenshots/zagentchat_search_live.png`（联网搜索实跑回答徽标与引用）、`zagentchat_search_prefill.png`（ZSearch 带入输入）。
