@@ -106,6 +106,12 @@ function PlanSearchWithLLM(const ABaseURL, AApiKey, AModel, AQuestion,
   AHistoryHint: string; ATimeoutSec: Integer; out APlan: TSearchPlan;
   out AError: string): Boolean;
 
+{ zWiki-LF local knowledge source bridge }
+function WikiBaseFromEnv: string;
+function WikiProbe(const ABase: string; out AInfo: string): Boolean;
+function SearchWikiDirect(const ABase, AQuery: string; ALimit: Integer;
+  out AItems: TSearchSourceArray; out AError: string): Boolean;
+
 { ZSearch discovery / execution / context }
 function LocateZSearchExe(const AConfigured: string): string;
 function RunZSearchCli(const AExePath, AQuery, AEnginesCsv, AOutJson: string;
@@ -118,8 +124,9 @@ function LaunchZSearchStudio(const AExePath, AQuery: string): Boolean;
 implementation
 
 uses
-  Math, Windows, Registry, ShellApi, Process, fpjson, jsonparser,
+  Math, Windows, Registry, ShellApi, Process, fpjson, jsonparser, fphttpclient,
   ZAgentChat.Api;
+
 
 const
   KnownEngineCount = 14;
@@ -717,6 +724,232 @@ begin
 end;
 
 { --------------------------------------------------------------------------- }
+{ zWiki-LF local knowledge source (auto-probed, first priority)               }
+{ --------------------------------------------------------------------------- }
+
+function WikiBaseFromEnv: string;
+begin
+  Result := Trim(ReadEnvUtf8('ZWIKI_URL'));
+  if Result = '' then Result := 'http://127.0.0.1:8790';
+  while (Length(Result) > 0) and (Result[Length(Result)] = '/') do
+    Delete(Result, Length(Result), 1);
+end;
+
+function WikiUrlEncode(const S: string): string;
+const
+  HEX: array[0..15] of Char = '0123456789ABCDEF';
+var
+  I: Integer;
+  B: Byte;
+  C: Char;
+begin
+  Result := '';
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if C in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_', '.', '~'] then
+      Result := Result + C
+    else
+    begin
+      B := Ord(C);
+      Result := Result + '%' + HEX[B shr 4] + HEX[B and $0F];
+    end;
+  end;
+end;
+
+function HttpGetUtf8(const Url: string; TimeoutMs: Integer; out Body: string;
+  out Err: string): Boolean;
+var
+  C: TFPHTTPClient;
+begin
+  Result := False;
+  Body := '';
+  Err := '';
+  C := TFPHTTPClient.Create(nil);
+  try
+    try
+      C.ConnectTimeout := Min(1500, TimeoutMs);
+      C.IOTimeout := TimeoutMs;
+      C.AllowRedirect := True;
+      Body := C.Get(Url);
+      if (C.ResponseStatusCode < 200) or (C.ResponseStatusCode >= 300) then
+      begin
+        Err := 'HTTP ' + IntToStr(C.ResponseStatusCode);
+        Exit;
+      end;
+      Result := True;
+    except
+      on E: Exception do
+      begin
+        Err := E.Message;
+        Result := False;
+      end;
+    end;
+  finally
+    C.Free;
+  end;
+end;
+
+function WikiProbe(const ABase: string; out AInfo: string): Boolean;
+var
+  Body, Err, Ver: string;
+  Root, Data: TJSONObject;
+  D: TJSONData;
+  Pages, Docs: Integer;
+begin
+  Result := False;
+  AInfo := '';
+  if Trim(ABase) = '' then Exit;
+  if not HttpGetUtf8(ABase + '/api/health', 1800, Body, Err) then Exit;
+  D := nil;
+  try
+    try
+      D := GetJSON(Body);
+    except
+      Exit;
+    end;
+    if (D = nil) or (D.JSONType <> jtObject) then Exit;
+    Root := TJSONObject(D);
+    if not JsonObjBool(Root, 'ok', False) then Exit;
+    Ver := '';
+    Pages := -1;
+    Docs := -1;
+    if Root.Find('data') <> nil then
+    begin
+      if Root.Find('data').JSONType <> jtObject then Exit;
+      Data := TJSONObject(Root.Find('data'));
+      Ver := JsonObjStr(Data, 'version', '');
+      if Data.Find('pages') <> nil then
+        if Data.Find('pages').JSONType = jtNumber then Pages := Data.Find('pages').AsInteger;
+      if Data.Find('documents_imported') <> nil then
+      begin
+        if Data.Find('documents_imported').JSONType = jtNumber then
+          Docs := Data.Find('documents_imported').AsInteger;
+      end
+      else if Data.Find('documents') <> nil then
+        if Data.Find('documents').JSONType = jtNumber then Docs := Data.Find('documents').AsInteger;
+    end;
+    AInfo := 'zWiki-LF';
+    if Ver <> '' then AInfo := AInfo + ' v' + Ver;
+    if Pages >= 0 then AInfo := AInfo + '，页面 ' + IntToStr(Pages);
+    if Docs >= 0 then AInfo := AInfo + '，已导入文档 ' + IntToStr(Docs);
+    Result := True;
+  finally
+    D.Free;
+  end;
+end;
+
+function SearchWikiDirect(const ABase, AQuery: string; ALimit: Integer;
+  out AItems: TSearchSourceArray; out AError: string): Boolean;
+var
+  Url, Body, Err, U, Slug, TagStr: string;
+  D: TJSONData;
+  Root, Data, Obj: TJSONObject;
+  Arr, Tags: TJSONArray;
+  I, N, T: Integer;
+  Src: TSearchSource;
+begin
+  Result := False;
+  SetLength(AItems, 0);
+  AError := '';
+  if Trim(ABase) = '' then
+  begin
+    AError := '未配置 Wiki 地址';
+    Exit;
+  end;
+  if ALimit < 1 then ALimit := 6;
+  Url := ABase + '/api/search?q=' + WikiUrlEncode(Trim(AQuery)) + '&limit=' + IntToStr(ALimit);
+  if not HttpGetUtf8(Url, 4000, Body, Err) then
+  begin
+    AError := 'Wiki 不可达：' + Err;
+    Exit;
+  end;
+  D := nil;
+  try
+    try
+      D := GetJSON(Body);
+    except
+      on E: Exception do
+      begin
+        AError := 'Wiki 返回非 JSON：' + E.Message;
+        Exit;
+      end;
+    end;
+    if (D = nil) or (D.JSONType <> jtObject) then
+    begin
+      AError := 'Wiki 返回格式异常';
+      Exit;
+    end;
+    Root := TJSONObject(D);
+    if not JsonObjBool(Root, 'ok', False) then
+    begin
+      AError := 'Wiki 返回 ok=false';
+      Exit;
+    end;
+    Data := Root;
+    if Root.Find('data') <> nil then
+      if Root.Find('data').JSONType = jtObject then
+        Data := TJSONObject(Root.Find('data'));
+    if (Data.Find('results') = nil) or (Data.Find('results').JSONType <> jtArray) then
+    begin
+      AError := 'Wiki 响应缺少 results';
+      Exit;
+    end;
+    Arr := TJSONArray(Data.Find('results'));
+    N := 0;
+    for I := 0 to Arr.Count - 1 do
+    begin
+      if N >= ALimit then Break;
+      if Arr.Items[I].JSONType <> jtObject then Continue;
+      Obj := TJSONObject(Arr.Items[I]);
+      U := Trim(JsonObjStr(Obj, 'url', ''));
+      Slug := Trim(JsonObjStr(Obj, 'slug', ''));
+      if (U <> '') and (Copy(U, 1, 4) <> 'http') then
+      begin
+        if Copy(U, 1, 1) <> '/' then U := '/' + U;
+        U := ABase + U;
+      end;
+      if (U = '') and (Slug <> '') then U := ABase + '/wiki/' + Slug;
+      if U = '' then Continue;
+      Src := Default(TSearchSource);
+      Src.Title := CollapseWhitespace(JsonObjStr(Obj, 'title', ''));
+      if Src.Title = '' then Src.Title := Slug;
+      if Src.Title = '' then Src.Title := U;
+      Src.Url := U;
+      Src.Engine := '本地 Wiki';
+      Src.Snippet := CollapseWhitespace(JsonObjStr(Obj, 'snippet', ''));
+      TagStr := '';
+      if Obj.Find('tags') <> nil then
+        if Obj.Find('tags').JSONType = jtArray then
+        begin
+          Tags := TJSONArray(Obj.Find('tags'));
+          for T := 0 to Tags.Count - 1 do
+            if Tags.Items[T].JSONType = jtString then
+            begin
+              if TagStr <> '' then TagStr := TagStr + ' · ';
+              TagStr := TagStr + UTF8Encode(Tags.Items[T].AsString);
+            end;
+        end;
+      if TagStr <> '' then
+      begin
+        if Src.Snippet <> '' then Src.Snippet := Src.Snippet + '  '
+        else Src.Snippet := '';
+        Src.Snippet := Src.Snippet + '标签：' + TagStr;
+      end;
+      Src.ResultType := 'document';
+      Src.ResultTypeLabel := '本地 Wiki 文档';
+      Src.Score := 1.0 - 0.02 * N;
+      Inc(N);
+      SetLength(AItems, N);
+      AItems[N - 1] := Src;
+    end;
+    Result := True;
+  finally
+    D.Free;
+  end;
+end;
+
+{ --------------------------------------------------------------------------- }
 { CLI execution                                                               }
 { --------------------------------------------------------------------------- }
 
@@ -890,7 +1123,7 @@ end;
 function BuildSearchContext(const AOutcome: TSearchOutcome;
   AMaxSources: Integer): string;
 var
-  I, N: Integer;
+  I, N, WikiN: Integer;
   S: TSearchSource;
   Lines: TStringList;
   Snippet: string;
@@ -899,10 +1132,23 @@ begin
   Lines := TStringList.Create;
   try
     N := Length(AOutcome.Sources);
+    WikiN := 0;
+    for I := 0 to High(AOutcome.Sources) do
+      if (AOutcome.Sources[I].Engine = '本地 Wiki') or
+         (AOutcome.Sources[I].ResultTypeLabel = '本地 Wiki 文档') then
+        Inc(WikiN);
     if AMaxSources > 0 then
       N := Min(N, AMaxSources);
     if N = 0 then Exit('');
-    Lines.Add('【联网搜索结果 · ZSearch Studio 多引擎聚合 · 共 ' + IntToStr(N) + ' 条】');
+    if WikiN > 0 then
+    begin
+      if WikiN >= Length(AOutcome.Sources) then
+        Lines.Add('【本机 zWiki-LF 知识库检索结果 · 共 ' + IntToStr(N) + ' 条】')
+      else
+        Lines.Add('【本机 zWiki-LF 知识库 + 联网搜索结果 · ZSearch Studio 聚合 · 共 ' + IntToStr(N) + ' 条】');
+    end
+    else
+      Lines.Add('【联网搜索结果 · ZSearch Studio 多引擎聚合 · 共 ' + IntToStr(N) + ' 条】');
     for I := 0 to N - 1 do
     begin
       S := AOutcome.Sources[I];
@@ -920,8 +1166,12 @@ begin
         Lines.Add('    摘要：' + Snippet);
     end;
     Lines.Add('');
-    Lines.Add('请优先依据以上联网搜索结果回答用户问题；引用这些资料时在相关句末标注对应编号（如 [1]）。' +
-      '若结果与问题无关或明显不足，请明确说明，不要编造。');
+    if (WikiN > 0) and (WikiN >= Length(AOutcome.Sources)) then
+      Lines.Add('请优先依据以上本机知识库资料回答用户问题；引用这些资料时在相关句末标注对应编号（如 [1]）。' +
+        '若结果与问题无关或明显不足，请明确说明，不要编造。')
+    else
+      Lines.Add('请优先依据以上搜索结果回答用户问题；引用这些资料时在相关句末标注对应编号（如 [1]）。' +
+        '若结果与问题无关或明显不足，请明确说明，不要编造。');
     Result := Lines.Text;
   finally
     Lines.Free;
@@ -971,9 +1221,12 @@ var
   UseLLM: Boolean;
   I, QIdx, MaxQ, N: Integer;
   QueryList: TStringArray;
-  Items, Accumulated: TSearchSourceArray;
+  Items, Accumulated, WikiItems: TSearchSourceArray;
   T0: QWord;
   PerTimeoutMs: Integer;
+  WikiCode, WikiInfo, WikiErr: string;
+  WikiOnline: Boolean;
+  WikiCount, WebCount: Integer;
 
   function HasUrl(const AUrl: string): Boolean;
   var
@@ -1064,13 +1317,58 @@ begin
     Plan.Engines := SearchDefaultEngines(Question);
   Outcome.Engines := Plan.Engines;
 
+  { Local zWiki-LF knowledge source: auto-probe and query first. Even when
+    ZSearch Studio is missing, an online Wiki alone can satisfy the turn. }
+  SetLength(Accumulated, 0);
+  WikiCode := WikiBaseFromEnv;
+  WikiOnline := WikiProbe(WikiCode, WikiInfo);
+  if WikiOnline and (Length(Plan.Queries) > 0) then
+  begin
+    MaxQ := Min(Length(Plan.Queries), 2);
+    for I := 0 to MaxQ - 1 do
+    begin
+      if FCancelled then
+      begin
+        Outcome.Error := '已取消';
+        Exit;
+      end;
+      if SearchWikiDirect(WikiCode, Plan.Queries[I], 6, WikiItems, WikiErr) then
+        AddSources(WikiItems);
+    end;
+    if Length(Accumulated) > 0 then
+      Outcome.Rationale := Outcome.Rationale + '；本机 zWiki-LF 在线（' + WikiInfo + '），优先检索本地知识库';
+  end;
+
   if Trim(ExePath) = '' then
   begin
-    Outcome.Error := '未找到 ZSearch Studio';
+    if Length(Accumulated) > 0 then
+    begin
+      Outcome.Ok := True;
+      Outcome.Sources := Accumulated;
+      N := Min(Length(Accumulated), 6);
+      Outcome.Note := '本机 zWiki-LF 知识检索 · ' + IntToStr(N) + ' 条来源';
+      Outcome.Context := BuildSearchContext(Outcome, 6);
+      Outcome.ElapsedMs := GetTickCount64 - T0;
+      Exit;
+    end;
+    if WikiOnline then
+      Outcome.Error := '未找到 ZSearch Studio；本机 zWiki-LF 在线但没有命中相关页面'
+    else
+      Outcome.Error := '未找到 ZSearch Studio，本机 zWiki-LF 也未在线';
     Exit;
   end;
   if (Length(Plan.Queries) = 0) or (Length(Plan.Engines) = 0) then
   begin
+    if Length(Accumulated) > 0 then
+    begin
+      Outcome.Ok := True;
+      Outcome.Sources := Accumulated;
+      N := Min(Length(Accumulated), 6);
+      Outcome.Note := '本机 zWiki-LF 知识检索 · ' + IntToStr(N) + ' 条来源';
+      Outcome.Context := BuildSearchContext(Outcome, 6);
+      Outcome.ElapsedMs := GetTickCount64 - T0;
+      Exit;
+    end;
     Outcome.Error := '没有可执行的检索式或搜索引擎';
     Exit;
   end;
@@ -1084,7 +1382,6 @@ begin
 
   MaxQ := Min(Length(Plan.Queries), 2);
   PerTimeoutMs := Max(15000, (TimeoutSec * 1000) div Max(1, MaxQ));
-  SetLength(Accumulated, 0);
   ErrText := '';
   for QIdx := 0 to MaxQ - 1 do
   begin
@@ -1129,7 +1426,17 @@ begin
   Outcome.Ok := True;
   Outcome.Sources := Accumulated;
   N := Min(Length(Accumulated), 6);
-  Outcome.Note := '已联网搜索 · ' + IntToStr(N) + ' 条来源';
+  WikiCount := 0;
+  WebCount := 0;
+  for I := 0 to High(Accumulated) do
+    if Accumulated[I].Engine = '本地 Wiki' then Inc(WikiCount)
+    else Inc(WebCount);
+  if (WikiCount > 0) and (WebCount > 0) then
+    Outcome.Note := '已检索本机 Wiki + 联网搜索 · ' + IntToStr(N) + ' 条来源'
+  else if WikiCount > 0 then
+    Outcome.Note := '本机 zWiki-LF 知识检索 · ' + IntToStr(N) + ' 条来源'
+  else
+    Outcome.Note := '已联网搜索 · ' + IntToStr(N) + ' 条来源';
   Outcome.Context := BuildSearchContext(Outcome, 6);
   Outcome.ElapsedMs := GetTickCount64 - T0;
 end;
