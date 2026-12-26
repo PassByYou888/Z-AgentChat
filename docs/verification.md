@@ -1,4 +1,83 @@
-# 验证记录（v2.1.0）
+# 验证记录（v3.0.0）
+
+本文件记录 Z-AgentChat 3.0.0 在本地 Windows x64（FPC 3.2.2 / Lazarus LCL，PowerShell 7）上的实测结果；未自动实测的路径如实列在“未覆盖”。v2.1.0 及更早版本记录保留在下文。
+
+## 1. 构建与自检
+
+```powershell
+cd src
+lazbuild --bm=Release zagentchat.lpi
+```
+
+- 结果：退出码 0，`Linking` 成功生成 `bin\zagentchat.exe`；`pmmake.pms` 已登记 `src\ZAgentChat.Rag.pas`。
+- 版本：`bin\zagentchat.exe --version` 输出 `Z-AgentChat 3.0.0`。
+- 离线自测：`bin\zagentchat.exe --smoke` 输出 `SMOKE RESULT: checks=97 failed=0`，退出码 0。
+- 图标资源：`src\zagentchat.rc` 引用 `../assets/zagentchat.ico`（16/24/32/48/64/128/256 多尺寸），`windres` 生成 `src\zagentchat.res` 并由 `{$R zagentchat.res}` 链接进 exe；从 exe 提取关联图标得到 32×32 折带 Z 徽标，与 `assets\zagentchat-256.png` 观感一致。
+- 开发态窗口图标：`assets\zagentchat.ico` 复制到 `bin\assets\`，`ApplyIcon` 从 exe 同级 `assets` 加载。
+
+## 2. 界面截图复检（六张 1220×820 真实客户区）
+
+```powershell
+bin\zagentchat.exe --demo-shot=Temp\shots\v3_light.png --theme=light
+bin\zagentchat.exe --demo-shot=Temp\shots\v3_dark.png --theme=dark
+bin\zagentchat.exe --demo-shot=Temp\shots\v3_empty.png --theme=light --demo-empty
+bin\zagentchat.exe --demo-shot=Temp\shots\v3_kb.png --theme=light --demo-kb
+bin\zagentchat.exe --demo-shot=Temp\shots\v3_kb_dark.png --theme=dark --demo-kb
+bin\zagentchat.exe --demo-shot=Temp\shots\v3_cmd.png --theme=light --demo-cmd
+```
+
+六张均为 1220×820，已归档到 `docs/screenshots/` 并逐张目检：
+
+- 浅色/深色对话：Rail（对话激活）、上下文侧栏（品牌、新建对话、搜索框、5 条会话、连接状态卡、主题按钮）、顶栏（标题、知识库开关、智能体开关、模型胶囊、Ctrl K）、用户气泡内图片/文件卡、助手卡片（头像、模型胶囊、`已参考知识库 · 《Z-AgentHub 网关架构说明》` 徽章、bullet、python 代码块与复制按钮）、底部操作行与输入坞。
+- 空状态：`Z-AGENTHUB WORKBENCH · V3.0` eyebrow、hero 标题、5 个能力标签、大拖放区与“选择文件”按钮、2×2 建议卡与快捷键提示。
+- 知识库浅色/深色：左侧导入文档按钮、格式说明、5 篇文档与删除按钮；右侧状态 pill、三张统计磁贴（12 篇 / 148 分块、远程 Embedding、MarkItDown 0.1.10）、检索卡（示例 chips、TopK 5 · 混合检索）、3 条带分数与来源的命中卡。
+- 命令面板：输入提示、8 条命令（图标块、标题、副标题与 Ctrl N / Ctrl O 快捷键标签）与底部提示行。
+
+本轮修复的界面问题：
+
+1. `DrawThumb` 内部关闭 `Canvas.Clipping` 导致 `DrawMessages` 的外层裁剪失效，滚动时图片/附件溢出到顶栏并盖住顶栏按钮 → 移除 `DrawThumb` 的裁剪开关，消息严格裁剪在顶栏下方与输入坞上方。
+2. 知识库模式仍显示原生会话搜索框，与“导入文档”按钮重叠 → 知识库模式下隐藏 `EditSearch` 与聊天输入坞。
+3. `DrawKnowledgeArea` 中 `TopK` 文案被局部变量重命名误改为 `HeroTop 5` → 修正为 `TopK 5`。
+4. 修复 `DrawKnowledgeArea` 中状态点颜色与分数文本共用 `Badge` 变量导致的编译冲突，以及 `UpdateRagEditBounds` / `DrawEmptyState` / `DrawKnowledgeArea` / `DrawCommandPalette` 局部变量与 `TForm.Left/Top` 属性重名问题。
+
+## 3. 安装程序与便携包
+
+```powershell
+pwsh -File tools\build_installer.ps1 -Iscc "<ISCC.exe 路径>" -PortableZip
+```
+
+- 装配：`dist\stage` 1,582 个文件、115.1 MB（exe、`runtime\{python,llama,Z-AgentHub,zagentchat_dl.py}`、`assets\{zagentchat.ico,zagentchat-256.png}`、README / README_en / llms / THIRD_PARTY_NOTICES / LICENSE）；Inno Setup 7 编译成功（约 36.6 秒）。
+- 产物：
+  - `Temp\release\ZAgentChat-Setup-3.0.0.exe`：30,437,431 字节，SHA-256 `2E80BA32FC96C08DEC6ABD790731CE90E9DC7DBF36858F68378810A48F5AF758`
+  - `Temp\release\zagentchat-win64-v3.0.0-portable.zip`：48,490,199 字节，SHA-256 `7B6763BD2F45133DF82EA2CD639446D0AB2551D65415B4CCCBD22642EDC4CFB9`
+- 安装器图标：`SetupIconFile` 指向 `assets\zagentchat.ico`，从生成的安装程序提取关联图标为同一折带 Z 徽标；快捷方式与卸载项使用 `{app}\assets\zagentchat.ico`。
+- 静默安装：复制到本机临时目录后以 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=<临时目录> /TASKS="" /LOG=...` 执行，退出码 0；安装后 1,583 个文件、125,649,409 字节；安装目录内 `--version` 输出 `Z-AgentChat 3.0.0`，`--smoke` 输出 `checks=97 failed=0`。
+- 静默卸载：`unins000.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 退出码 0；程序文件、`runtime\`、`assets\` 全部移除；`data\sessions\` 中由测试用户数据（smoke 生成的往返测试会话）按设计保留。
+
+## 4. 安装目录内置 Z-AgentHub + RAG 端到端验证
+
+在被静默安装的临时安装目录内，用安装包自带的 `runtime\python\python.exe` 与 `runtime\Z-AgentHub\src\relay_server.py` 在隔离端口 19312 启动网关（未触碰本机 19100 / 1234 服务），验证：
+
+- `GET /v1/rag/status`：`ok=true`、`enabled=true`、`store_dir=<安装目录>\data\rag`，转换器支持 Markdown / TXT / Word / PDF / HTML / Excel / PPTX / JSON 等格式。
+- `rag_cli.py --config z_agenthub.json --json ingest <测试 Markdown>`：`ok=true`、`status=ingested`、`doc_id=doc_308723f3e59c`、`count=1`。
+- `rag_cli.py --json docs`：`count=1`，标题“安装包 RAG 验证文档”，converter 为 `markdown-passthrough`。
+- `POST /v1/rag/search`（查询“安装包内置 RAG 支持什么？”，top_k=3）：`count=1`、`retrieval_mode=hybrid`、命中标题“安装包 RAG 验证文档”、score 0.650。
+- `rag_cli.py --json delete doc_308723f3e59c`：`ok=true`、剩余文档 0、分块 0。
+
+验证过程中发现并修复了 Z-AgentHub 上游 `hub_rag.py` 的一个缺陷：`ingest_path` 单文件分支把 `result` 自身放进 `result["results"]`，导致 `rag_cli.py --json ingest` 在 `json.dumps` 时抛出 `ValueError: Circular reference detected`（文件实际已导入，但命令以异常退出）。修复为复制摘要字典后，已同步到 Z-AgentHub 上游源码与安装包运行时快照，上述端到端验证通过。
+
+## 5. 本次未覆盖
+
+- 图形界面内的 RAG 工作区鼠标点击流程（点击导入、搜索按钮、删除二次确认、复制出处、聊天自动引用并发送）未做 GUI 自动化；已通过 demo 模式检查界面渲染、通过安装目录内置 Hub/RAG 检查真实后端链路；`ZAgentChat.Rag` 与主窗体的 HTTP/CLI 解析、引用注入逻辑经过编译与代码审查，但未用真实鼠标事件逐项回归。
+- 拖放、Ctrl+V 粘贴、多选文件对话框、模型菜单、滚动条拖动与命令面板键盘导航未做鼠标/键盘自动化；六张静态截图覆盖初始渲染状态。
+- 未在真实无 LM Studio / 无远程 Embedding 的用户机器上测量 RAG 降级模式检索质量；安装包默认 `embed_backend_url` 为空，由 Hub 的 hash/混合检索回退保证可用。
+- 设置与模型中心对话框仍为 v2 风格的标准 `.lfm` 对话框，本轮未纳入 Ember & Slate 自绘范围。
+- OpenAI 云端账号仍无可用 Key，未做真实云端调用；DeepSeek 云端账号历史验证见下节。
+- Linux 上未验证 v3 运行时托管、RAG 与安装流程；仅 Windows x64 受支持。
+
+---
+
+# 历史验证记录（v2.1.0）
 
 本文件记录 v2.1.0 在本地 Windows x64（FPC 3.2.2 / Lazarus LCL，PowerShell 7）上的实测结果；未自动实测的路径如实列在“未覆盖”。v2.0 的自动引导、模型下载、智能体工具调用与安装链路历史记录保留在下一节。
 

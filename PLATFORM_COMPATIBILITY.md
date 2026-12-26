@@ -7,7 +7,19 @@
 - 编译级（L2）：源码在目标平台真实编译通过，未运行。
 - 运行级（L1）：在目标平台真实编译并实际运行通过对应功能路径。
 
-## 已验证（v2.1.0）
+## 已验证（v3.0.0）
+
+### Windows x64 + Lazarus / FPC 3.2.2（LCL）
+
+- 构建：`lazbuild --bm=Release zagentchat.lpi` 通过并产出 `bin\zagentchat.exe`；`--version` 输出 `Z-AgentChat 3.0.0`。
+- 自测：`--smoke` 输出 `checks=97 failed=0`。
+- 界面：`--demo-shot` 生成 6 张 1220×820 真实客户区截图（浅色、深色、空状态、知识库浅色、知识库深色、命令面板）并逐张目检；修复消息区裁剪失效、知识库模式原生搜索框重叠与 `TopK` 文案错字。
+- 图标：`assets\zagentchat.ico` 已嵌入 exe 资源、窗口加载、Inno Setup 安装器、开始菜单/桌面快捷方式与卸载项；从 exe 与安装程序提取的关联图标均为折带 Z 徽标。
+- 安装程序：Inno Setup 7 生成 `ZAgentChat-Setup-3.0.0.exe`（30,437,431 字节，SHA-256 `2E80BA32FC96C08DEC6ABD790731CE90E9DC7DBF36858F68378810A48F5AF758`）与便携包 `zagentchat-win64-v3.0.0-portable.zip`（48,490,199 字节，SHA-256 `7B6763BD2F45133DF82EA2CD639446D0AB2551D65415B4CCCBD22642EDC4CFB9`）；静默安装后 1,583 文件 / 125,649,409 字节，安装目录内 `--version` 为 3.0.0、`--smoke` 97/97；静默卸载退出码 0，程序与运行时文件清除，仅保留用户数据目录 `data\sessions`。
+- 内置 RAG：在安装目录内用自带 Python 3.12.7 与 Z-AgentHub 源码于隔离端口 19312 启动网关，`/v1/rag/status` 启用且索引目录为 `<安装目录>\data\rag`，`rag_cli.py --json ingest/docs/search/delete` 与 `POST /v1/rag/search` 混合检索全链路通过；发现并修复 `hub_rag.py` 单文件导入 JSON 循环引用缺陷（同步上游源码与运行时快照）。
+- 未做 GUI 鼠标自动化：知识库工作区点击导入/检索/删除/复制出处、聊天自动引用发送、拖放/粘贴/文件对话框、模型菜单、滚动条拖动与命令面板键盘导航仅完成编译、demo 渲染截图、后端链路验证与代码路径审查。DeepSeek 云端账号历史实测通过；OpenAI 仍无可用 Key。
+
+## 历史已验证（v2.1.0）
 
 ### Windows x64 + Lazarus / FPC 3.2.2（LCL）
 

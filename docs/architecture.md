@@ -1,14 +1,15 @@
-# 架构说明（v2.1）
+# 架构说明（v3.0）
 
 ## 分层
 
 - **入口** `zagentchat.lpr`：CLI 分流或启动 LCL 图形程序
-- **界面** `ZAgentChat.Main`：主窗体双缓冲自绘、命中表、输入区与附件流、平滑滚动、启动进度视图
+- **界面** `ZAgentChat.Main`：主窗体双缓冲自绘（Activity Rail、上下文侧栏、顶栏、对话消息流、知识库检索台、命令面板、输入坞）、命中表、附件流、平滑滚动、启动进度视图
 - **界面** `ZAgentChat.Settings` / `ModelCenter`：设置与模型中心对话框（`.lfm` + `.pas`）
-- **界面** `ZAgentChat.Theme` / `Markdown`：Ink & Teal 语义调色板、通用绘制与 Markdown 测量绘制
+- **界面** `ZAgentChat.Theme` / `Markdown`：Ember & Slate 语义调色板、通用绘制与 Markdown 测量绘制
 - **核心** `ZAgentChat.Types` / `Store`：会话/消息/图片/附件模型、设置与会话持久化（含 files）
 - **核心** `ZAgentChat.Files`：LingoFuse 扩展名白名单、图片分流、文本读取/转码/截断、语言识别、徽标与对话框过滤器
-- **核心** `ZAgentChat.Api`：SSE 解析、聊天线程、模型列表、请求构建、附件注入 `BuildUserContentText`
+- **核心** `ZAgentChat.Api`：SSE 解析、聊天线程、模型列表、请求构建、附件注入 `BuildUserContentText` 与最新用户轮的 RAG 上下文注入
+- **知识库** `ZAgentChat.Rag`：RAG 状态/文档/检索/导入/删除后台任务，HTTP 与 `rag_cli.py --json` 桥接，引用上下文与引用徽章文案
 - **运行时** `ZAgentChat.Runtime`：运行时探测、启动脚本、PID、端口探测、进程清理
 - **运行时** `ZAgentChat.Models`：模型目录、下载器、llama 启动线程、自动引导线程
 - **工具** `ZAgentChat.Cli` / `ConsoleIO` / `Utf8Fix`：命令行模式、控制台输出、UTF-8 守卫
@@ -24,9 +25,13 @@
     Z-AgentHub\z_agenthub.json   内置网关默认配置
     llama\llama-server.exe       llama.cpp 本地推理引擎及 DLL
     zagentchat_dl.py             模型下载脚本（标准库 urllib）
+  assets\
+    zagentchat.ico               窗口图标 / 安装器 / 快捷方式图标
+    zagentchat-256.png           品牌预览图
   data\
     settings.ini                 设置
     sessions\<id>.json           会话
+    rag\                         本地 RAG 索引（JSON）
     models\*.gguf                本地模型
     logs\                        日志、启动脚本与 PID 文件
 ```
@@ -85,3 +90,22 @@
 - 主窗体 `FormPaintEvt` 使用离屏位图双缓冲：先绘制侧栏/顶栏/聊天区/composer，再统一注册命中表 `THitTarget`；绘制期间不直接创建窗口。
 - `BuildChatLayout` 计算每条消息的 `TMsgLayout`（绝对客户区坐标，从 `TOPBAR_H + 20` 起），`FContentH` 以视口相对高度保存，滚动范围 `MaxS = FContentH - FViewH`。
 - 平滑滚动通过 `TimerAnim`（33ms）将 `FScrollY` 向 `FScrollTarget` 缓动；`FStickBottom` 控制是否跟随流式底部，`FUnseenAway` 控制“回到最新”提示；支持滚轮、PageUp/PageDown/Home/End、滚动条拖动。
+
+
+## 知识库与 RAG 集成（v3.0）
+
+1. **配置**：`runtime_files/z_agenthub.json` 默认 `rag.enabled=true`、`rag.store_dir="../../data/rag"`（相对 HubDir 解析到安装目录 `data/rag`）、`rag.allow_outside_workspace=true`、`rag.top_k=5`、`rag.hybrid=true`、`rag.chunk_size=800`、`rag.chunk_overlap=120`。
+2. **状态与检索**：`ZAgentChat.Rag` 的 `TRagJobThread` 支持 `rjStatus`、`rjSearch`、`rjDocs`、`rjIngest`、`rjDelete` 五种后台任务，完成后在主线程回调。状态与检索优先走网关 HTTP（`GET /v1/rag/status`、`POST /v1/rag/search`），失败时回退 `rag_cli.py --json status|search`。
+3. **文档管理**：文档列表、导入、删除通过内置 Python 运行 `rag_cli.py --config z_agenthub.json --json docs|ingest|delete`；多文件导入按顺序执行并累计成功/失败摘要，跨进程写入由 `hub_rag.py` 的文件时间戳检测自动重载。
+4. **检索增强对话**：`DoSend` 在 `FRagAuto` 打开、RAG 可用且提示非空时，先异步检索 TopK 命中，写入用户消息的 `RagContext` / `RagNote`，再启动助手回复；`BuildChatRequestJSON` 只对最新一条 user 消息保留 `RagContext`，历史 user 消息临时清空后构建，避免 token 膨胀；助手回复复制用户消息的引用徽章。检索命中注入为 `[知识库检索结果]` 文本块，包含标题、来源、章节与片段。
+5. **后端修复**：`hub_rag.py` 的 `ingest_path` 单文件分支改为独立摘要字典，避免 `result["results"] = [result]` 造成 `rag_cli.py --json ingest` 循环引用崩溃。
+6. **演示模式**：`--demo-kb` 构造 12 篇文档 / 148 分块的演示状态与 5 篇文档、3 条命中，`--demo-cmd` 打开命令面板，用于无后端时生成 UI 截图。
+
+## 界面绘制、命令面板与裁剪（v3.0）
+
+- 主窗体自绘顺序为背景 → `DrawRail` → 侧栏（`DrawSidebar` / `DrawKnowledgeSidebar`）→ 主区（`DrawChatArea` 或 `DrawKnowledgeArea`）→ 顶栏 `DrawTopBar` → 浮层（模型菜单、命令面板、Toast）→ 原生输入控件。
+- `DrawMessages` 设置 `Canvas.Clipping := True; Canvas.ClipRect := Rct(LEFT_W, TOPBAR_H, ViewRight, FComposerTop - 8)`；`DrawThumb` 不再在内部关闭 `Canvas.Clipping`，避免消息图片滚动穿透到顶栏。
+- `DrawKnowledgeArea` 绘制 hero、状态 pill、三张统计磁贴、检索卡与命中卡片；`UpdateRagEditBounds` 同步原生 `EdRagQuery` 的位置；`BuildKnowledgeSidebar` 文档列表项高 64，悬停显示删除按钮。
+- `DrawCommandPalette` 绘制 620px 面板与最多 9 条结果；`RebuildCommandItems` 生成固定动作并按空格分词追加会话匹配；原生 `EdCommand` 承担输入与键盘导航。
+- 知识库模式隐藏原生 `EditSearch` 与聊天输入坞，避免原生控件与知识库面板重叠；`SwitchWorkMode` 切换 Rail 选中态与页签内容。
+- 图标资源：`src/zagentchat.rc` 引用 `../assets/zagentchat.ico`，`windres` 生成 `src/zagentchat.res`，`zagentchat.lpr` 通过 `{$R zagentchat.res}` 链接进 exe；运行时 `ApplyIcon` 加载 `assets/zagentchat.ico` 设置窗口图标。

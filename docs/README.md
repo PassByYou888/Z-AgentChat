@@ -1,11 +1,14 @@
 # 文档索引
 
-- `architecture.md`：v2.1 模块分层、附件白名单与注入流程、自动引导流程与关键实现。
-- `UI_DESIGN.md`：Ink & Teal 设计系统、布局、组件状态、滚动与拖放交互、三张截图说明与验收清单。
-- `verification.md`：v2.1.0 构建、97 项自检、真实文本/视觉问答、三张截图、安装/卸载实测结果与未覆盖边界。
-- `screenshots/zagentchat_light.png`：浅色主题真实客户区截图（1220×820）。
-- `screenshots/zagentchat_dark.png`：深色主题真实客户区截图（1220×820）。
-- `screenshots/zagentchat_empty.png`：空状态与拖放提示截图（1220×820）。
+- `architecture.md`：v3.0 模块分层、运行时目录、自动引导流程、RAG 集成、命令面板与界面裁剪实现。
+- `UI_DESIGN.md`：Ember & Slate 设计系统、布局尺寸、对话/知识库/命令面板组件、状态与交互约定、图标与六张截图说明。
+- `verification.md`：v3.0.0 构建、97 项自检、六张截图复检、安装/静默安装实测、安装目录内置 RAG 端到端验证结果与未覆盖边界（含历史版本记录）。
+- `screenshots/zagentchat_light.png`：v3 浅色对话界面真实客户区截图（1220×820）。
+- `screenshots/zagentchat_dark.png`：v3 深色对话界面真实客户区截图（1220×820）。
+- `screenshots/zagentchat_empty.png`：v3 空状态 Launchpad 截图（1220×820）。
+- `screenshots/zagentchat_knowledge.png`：v3 知识库工作区浅色截图（1220×820）。
+- `screenshots/zagentchat_knowledge_dark.png`：v3 知识库工作区深色截图（1220×820）。
+- `screenshots/zagentchat_command.png`：v3 命令面板截图（1220×820）。
 
 仓库根目录其它文档：
 

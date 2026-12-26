@@ -1,44 +1,47 @@
 # Z-AgentChat
 
-Z-AgentChat is a **ready-to-use desktop AI chat tool** written in **Lazarus + Free Pascal (LCL)**. After installation, launching the app automatically starts a bundled **Z-AgentHub agent runtime** and a local model server — no manual environment setup, command line, or model path configuration is needed. Everyday chat, drag-and-drop code files, pasted screenshots, image understanding and agent tool calling all happen in one native window.
+Z-AgentChat is a **ready-to-use desktop AI chat and knowledge workbench** written in **Lazarus + Free Pascal (LCL)**. After installation, launching the app automatically starts a bundled **Z-AgentHub agent runtime, local RAG knowledge base and local model server** — no manual environment setup, command line, or model path configuration is needed. Everyday chat, drag-and-drop code files, pasted screenshots, image understanding, agent tool calling and local knowledge retrieval all happen in one native window.
 
-- Version: **2.1.0** (Ink & Teal UI redesign + file drag/drop/paste attachments + smoother streaming scroll)
+- Version: **3.0.0** (Ember & Slate UI system + dedicated app icon + RAG knowledge workspace + one-click installer with bundled Hub/RAG)
 - Language / framework: Object Pascal (Lazarus / FPC 3.2.2, LCL)
 - UI: paired `.lfm` forms + `.pas` code; native controls with a double-buffered GDI custom-drawn main window
-- Backend: bundled Z-AgentHub relay (OpenAI-compatible `/v1/models`, `/v1/chat/completions`) with an MCP agent tool loop
+- Backend: bundled Z-AgentHub relay (OpenAI-compatible `/v1/models`, `/v1/chat/completions`), MCP agent tool loop and local RAG retrieval (`/v1/rag/status`, `/v1/rag/search`)
 - Storage: local JSON / INI files only, no database, no telemetry
 - License: MIT (see `LICENSE`)
 
-## What's new in 2.1
+## What's new in 3.0
 
-- **File and image attachments in the composer**: drop files onto the window, paste clipboard screenshots with `Ctrl+V`, or click “+ Add file / Image” for multi-select dialogs. Attachments appear as cards above the input box and can be removed individually.
-- **Code-file whitelist based on real LingoFuse projects**: 112 code extensions, 23 data extensions, 13 document extensions, 34 config extensions and 18 special file names (`Makefile`, `Dockerfile`, `CMakeLists.txt`, `.gitignore`, ...). Images (png/jpg/jpeg/gif/webp/bmp) are routed separately to vision models.
-- **Attachments injected into the model context**: text/code files are validated as UTF-8 (GBK fallback), binaries rejected, 16 MB total limit, first 256 KB read, truncation at 32,000 chars. Each file is injected as an `[Attached file i/n]` block with a language-tagged code fence; up to 8 files / 72,000 chars per message; sessions persist attachment metadata and content in JSON.
-- **New Ink & Teal UI**: 276px sidebar (brand, New chat Ctrl+N, native search box, session cards with hover delete, connection status card, theme/settings), centered 860px chat column, teal user bubbles, flat assistant typography with code-block header + copy button, 2×2 suggestion cards and drop hint on the empty state.
-- **Reading experience while streaming**: 33ms eased smooth scrolling, mouse wheel, PageUp/PageDown/Home/End and scrollbar dragging; scrolling up stops auto-follow, a “back to latest” pill appears when a streaming answer is off-screen, and streaming still sticks to the bottom by default.
-- **Interaction upgrades**: hover copy / regenerate on answers, error card retry, model menu with check mark and refresh, `Ctrl+V` paste image, `Ctrl+O` add file, `Ctrl+N` new chat, Esc closes menus or stops generation, toast notifications.
-- **Offline self-test expanded to 97 checks**: whitelist, binary rejection, image routing, language detection, badge/size formatting, dialog filter, text reading, request JSON injection, unsupported extension rejection, file-only title, and `files` session round-trip.
+- **Ember & Slate UI system**: 70px dark activity rail, 272px context sidebar, 68px top bar, centered max-900px main column and an 18px rounded composer; warm-paper light theme and warm-black dark theme share one layout and state vocabulary. Full design notes live in `docs/UI_DESIGN.md`.
+- **Rebuilt chat experience**: ink user bubbles, assistant cards (brand avatar, model chip, streaming hint, Markdown/code blocks, RAG citation badge, copy/regenerate), empty-state Launchpad with a three-step boot progress card; the message viewport clips strictly below the top bar.
+- **Knowledge workspace (RAG)**: sidebar document management (import, list, delete, refresh) and a retrieval desk (status pill, three stat tiles for corpus/embedding/converter, search card, sample queries, hit cards with score and source). Converts and indexes PDF, Word, Markdown, TXT, HTML, Excel, PPTX, JSON locally.
+- **Automatic RAG citations in chat**: the top-bar Knowledge toggle is on by default; each send fetches TopK snippets from `/v1/rag/search`, injects them into the latest user message and shows `Referenced knowledge · <title>` on the answer card. Clicking a search hit copies its source citation.
+- **Command palette (Ctrl K)**: new chat, switch to knowledge, import documents, open Model Center/Settings, toggle Agent/Knowledge, switch theme, plus keyword search over session titles.
+- **Dedicated app icon**: multi-size `assets/zagentchat.ico` (16–256) and a 1024px master, embedded in the exe resource, window icon, installer, shortcuts and uninstall entry.
+- **One-click installer**: `ZAgentChat-Setup-3.0.0.exe` bundles Python 3.12, Z-AgentHub (including RAG and `rag_cli.py`), llama.cpp and the model downloader; local RAG is enabled by default and starts with the gateway and model server.
+- **All 2.1 capabilities retained**: drag/drop/paste/select files and images, LingoFuse extension whitelist, streaming chat and Markdown, session management, Model Center, DeepSeek/OpenAI accounts and 97 offline self-test checks.
 
 ## Zero-config first launch
 
 1. Start `zagentchat.exe`. The app first probes the configured gateway URL.
 2. If no gateway is running, it locates the bundled Python, Z-AgentHub and llama.cpp under `runtime\` next to the executable.
 3. If no local model exists, it automatically downloads the default lightweight **Qwen3 0.6B (~610 MB)** into `data\models`. You can also pre-download models or use your own GGUF files from the Model Center.
-4. It starts `llama-server` (local inference, port 18080), waits until ready, then starts the bundled Z-AgentHub gateway (default port 19100) with MCP tools registered.
-5. A progress card is shown on the empty state; once ready, just type and chat. On exit the app cleanly terminates the `llama-server` and gateway processes it started.
+4. It starts `llama-server` (local inference, port 18080), waits until ready, then starts the bundled Z-AgentHub gateway (default port 19100) with MCP tools and local RAG enabled (index stored in `data\rag`).
+5. A progress card is shown on the empty state; once ready, just type and chat, or open Knowledge to import documents for automatic citation in chat. On exit the app cleanly terminates the `llama-server` and gateway processes it started.
 
 ## Features
 
 - **Multi-file and image attachments**: drag files in, paste screenshots, or use multi-select dialogs; up to 4 images and 8 text/code files; unsupported types are summarised in a toast, folders/oversized/binary files report a reason.
+- **Knowledge base and RAG citations**: dedicated knowledge workspace for importing, searching, citing and deleting documents; chat injects retrieved snippets and shows a citation badge; the JSON index lives in local `data/rag`.
+- **Command palette**: `Ctrl K` runs common actions and filters session titles instantly.
 - **Bundled agent runtime**: launches the Z-AgentHub relay + HubRuntime automatically; verified 28 MCP tools registered (`web_search`, `ai_search`, `fetch_page`, `calculate`, `get_current_time`, `read_text_file`, `spawn_subagent`, `run_workflow`, ...). The top-bar **Agent** chip toggles the tool loop.
 - **Model Center**: catalog of 6 GGUF models (Qwen3 0.6B / 1.7B / 4B / 4B-2507 / 8B and the vision model Qwen3-VL 4B), progress + cancel download, local model scanning, one-click switch, delete, open folder; ModelScope primary + hf-mirror fallback.
 - **Model sources**: local GGUF via `llama-server`, external local OpenAI-compatible service (e.g. LM Studio at `http://127.0.0.1:1234/v1`), DeepSeek account, OpenAI account. Only configured providers are exposed on `/v1/models`.
 - **Image input**: drag images, `+ Image` or `Ctrl+V` paste (up to 4 images), sent as data URLs to vision-capable models (marked “vision” on the model chip).
 - **Streaming + Markdown**: SSE incremental parsing, stop generation, copy answer, regenerate, error retry, non-streaming fallback; headings, bold, code blocks with language labels + copy code, lists, quotes and links.
 - **Sessions**: sidebar list, search filter, create / switch / hover delete, automatic titles from the first message or attachment, restored with attachments after restart.
-- **Light / dark themes**: Ink & Teal semantic palette, one-click toggle across the custom-drawn window.
+- **Light / dark themes**: Ember & Slate semantic palette (warm paper / warm black with ember orange), one-click toggle across the custom-drawn window.
 - **Settings dialog**: gateway, API key, default model, connection test, automation toggles (auto start / agent mode / auto download default model / use external local service), external local URL, DeepSeek / OpenAI keys, models and base URLs, history limit, timeout, theme, system prompt.
-- **CLI modes**: `--smoke` (97 offline checks), `--ask`, `--list-models`, `--models`, `--download-model=<id>`, `--runtime-status`, `--demo-shot`.
+- **CLI modes**: `--smoke` (97 offline checks), `--ask`, `--list-models`, `--models`, `--download-model=<id>`, `--runtime-status`, `--demo-shot` (with `--demo-empty`, `--demo-kb`, `--demo-cmd`).
 
 ## Attachment whitelist
 
@@ -54,9 +57,9 @@ Text/code files: first 256 KB read, 16 MB limit, strict UTF-8 with GBK fallback,
 
 ## Install (Windows x64)
 
-1. Download `ZAgentChat-Setup-2.1.0.exe` from GitHub Releases, Gitee Releases or the zpascal.net project page and run the wizard. It installs per-user to `%LOCALAPPDATA%\Programs\Z-AgentChat` (no admin rights required).
+1. Download `ZAgentChat-Setup-3.0.0.exe` from GitHub Releases, Gitee Releases or the zpascal.net project page and run the wizard. It installs per-user to `%LOCALAPPDATA%\Programs\Z-AgentChat` (no admin rights required).
 2. Keep “Launch Z-AgentChat” checked or start it from the Start menu. The first run prepares the runtime and default model automatically (about 610 MB download; later starts take seconds).
-3. Type in the input box: `Enter` sends, `Shift+Enter` inserts a newline. Drag code/config files or paste screenshots with `Ctrl+V`; attachments appear above the input box. For images switch to a model marked as vision (e.g. Qwen3-VL 4B).
+3. Type in the input box: `Enter` sends, `Shift+Enter` inserts a newline. Drag code/config files or paste screenshots with `Ctrl+V`; attachments appear above the input box. For images switch to a model marked as vision (e.g. Qwen3-VL 4B). Switch to Knowledge on the rail to import documents; press `Ctrl K` for the command palette.
 4. To use cloud models, open Settings and fill in your DeepSeek or OpenAI API key (optional model / base URL), save, then pick the model from the top-bar model chip.
 
 Links:
@@ -67,7 +70,7 @@ Links:
 
 ## Screenshots
 
-Light theme (1220×820, real client-area capture with demo data: image + `sample.py` file card + code block):
+Light theme (1220×820 real client-area capture: image + `sample.py` file card + code block + RAG citation badge):
 
 ![Z-AgentChat light theme](docs/screenshots/zagentchat_light.png)
 
@@ -75,19 +78,31 @@ Dark theme (same demo session):
 
 ![Z-AgentChat dark theme](docs/screenshots/zagentchat_dark.png)
 
-Empty state with drag-and-drop hint (`--demo-empty`):
+Empty-state Launchpad (`--demo-empty`):
 
 ![Z-AgentChat empty state](docs/screenshots/zagentchat_empty.png)
+
+Knowledge workspace (`--demo-kb`):
+
+![Z-AgentChat knowledge workspace](docs/screenshots/zagentchat_knowledge.png)
+
+Knowledge workspace in dark theme:
+
+![Z-AgentChat knowledge workspace dark](docs/screenshots/zagentchat_knowledge_dark.png)
+
+Command palette (`--demo-cmd`):
+
+![Z-AgentChat command palette](docs/screenshots/zagentchat_command.png)
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     GUI["LCL UI: Main / Settings / ModelCenter / Theme / Markdown"]
-    Core["Core: Types / Files / Store / Api / Runtime / Models / Cli"]
+    Core["Core: Types / Files / Store / Api / Rag / Runtime / Models / Cli"]
     Llama["llama-server.exe :18080"]
-    Relay["Z-AgentHub relay_server.py :19100"]
-    Disk[("data: settings.ini / sessions / models / logs")]
+    Relay["Z-AgentHub relay_server.py :19100 (MCP + RAG)"]
+    Disk[("data: settings.ini / sessions / models / rag / logs")]
     GUI --> Core
     Core == start / stop ==> Llama
     Core == start / stop ==> Relay
@@ -99,6 +114,7 @@ flowchart LR
 - `ZAgentChat.Runtime` discovers `<exe>\runtime\` (or `bin\runtime` in development), writes `run_llama.cmd` / `run_relay.cmd` launchers, tracks PIDs, probes ports and kills managed processes on exit.
 - `ZAgentChat.Models` keeps the GGUF catalog, runs the bundled Python downloader (`zagentchat_dl.py`, line protocol `PROGRESS / DONE / ERROR`), and implements `TModelDownloader`, `TLlamaStartThread` and `TBootstrapThread`.
 - `ZAgentChat.Files` classifies extensions, reads/transcodes/truncates text files, detects languages, formats badges and builds dialog filters. `ZAgentChat.Api.BuildUserContentText` injects attachments into the user message within a ~90,000-byte budget.
+- `ZAgentChat.Rag` handles RAG background jobs: status/search over gateway HTTP, document listing, conversion/ingest/delete via the bundled `rag_cli.py`, and builds the cited context injected into the latest user message.
 - `BuildChatRequestJSON` sends `z_agenthub_mcp: true`, `z_agenthub_agent_loop: true`, `z_agenthub_max_steps` in agent mode, and `z_agenthub_mcp: false` otherwise.
 
 ## Build from source (Windows)
@@ -119,8 +135,8 @@ Development runtime goes into `bin/runtime/` (not committed to the source reposi
 ```powershell
 pwsh -File tools\stage_runtime.ps1
 pwsh -File tools\build_installer.ps1 -Iscc "ISCC.exe" -PortableZip
-# outputs: Temp\release\ZAgentChat-Setup-2.1.0.exe
-#          Temp\release\zagentchat-win64-v2.1.0-portable.zip
+# outputs: Temp\release\ZAgentChat-Setup-3.0.0.exe
+#          Temp\release\zagentchat-win64-v3.0.0-portable.zip
 ```
 
 The installer is per-user (`PrivilegesRequired=lowest`); file list lives in `installer\ZAgentChat.iss`.
