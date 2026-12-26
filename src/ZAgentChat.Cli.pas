@@ -24,10 +24,10 @@ implementation
 uses
   Classes, SysUtils, Graphics, fpjson,
   ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.ConsoleIO, ZAgentChat.Api,
-  ZAgentChat.Runtime, ZAgentChat.Models;
+  ZAgentChat.Runtime, ZAgentChat.Models, ZAgentChat.Files;
 
 const
-  AppVersion = '2.0.0';
+  AppVersion = '2.1.0';
   TinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -175,8 +175,10 @@ var
   P: TSseParser;
   I, Pos1, N, SentUser: Integer;
   Models: TModelInfoArray;
-  TmpSettings, TmpSess: string;
+  TmpSettings, TmpSess, TmpFile, FileContent: string;
   Loaded: TChatSession;
+  FCheck: TChatFile;
+  Caught: Boolean;
   Cat: TCatalogArray;
   Paths: TRuntimePaths;
   Ag: string;
@@ -363,6 +365,8 @@ begin
     Msg1 := Sess.AddMessage(crUser);
     Msg1.Text := '图片说明 "quoted"' + #10 + '换行';
     Msg1.AddImage(TChatImage.Create('image/png', 'tiny.png', B64));
+    Msg1.AddFile(TChatFile.Create('demo.pas', '.pas', 'pascal',
+      'program Hello;' + #10 + 'begin WriteLn(''你好''); end.', 42, False));
     Msg2 := Sess.AddMessage(crAssistant);
     Msg2.Text := '```pascal' + #10 + 'WriteLn(''hi'');' + #10 + '```';
     Msg2.Model := 'local/qwen3-vl-4b-instruct';
@@ -376,6 +380,8 @@ begin
         Chk(Loaded.Messages[0].Text = Msg1.Text, 'session load user text with quotes/newline');
         Chk(Loaded.Messages[0].ImageCount = 1, 'session load user image');
         Chk((Loaded.Messages[0].ImageCount = 1) and (Loaded.Messages[0].Images[0].DataURL = B64), 'session load image data url');
+        Chk((Loaded.Messages[0].FileCount = 1) and (Loaded.Messages[0].Files[0].Name = 'demo.pas') and
+          (Loaded.Messages[0].Files[0].Content = Msg1.Files[0].Content), 'session load attached file');
         Chk(Loaded.Messages[1].Text = Msg2.Text, 'session load assistant markdown');
         Chk(Loaded.Messages[1].Model = 'local/qwen3-vl-4b-instruct', 'session load assistant model');
         Chk(Loaded.Messages[0].Role = crUser, 'session roles preserved');
@@ -496,6 +502,80 @@ begin
   Chk(ModelAliasFromFile('Qwen3-0.6B-Q8_0.gguf') <> '', 'v2 alias from gguf file name');
   Paths := DetectRuntime;
   Chk(Paths.ExeDir <> '', 'v2 runtime exe dir detected');
+
+  // 12. v2.1 attachments: LingoFuse extension whitelist, file loading and prompt injection
+  Chk(IsSupportedFileName('main.pas') and IsSupportedFileName('app.py') and IsSupportedFileName('lib.rs') and
+    IsSupportedFileName('README.md') and IsSupportedFileName('config.yaml') and IsSupportedFileName('build.zig') and
+    IsSupportedFileName('mix.exs') and IsSupportedFileName('App.csproj') and IsSupportedFileName('Dockerfile'),
+    'v2.1 code/text extension whitelist');
+  Chk(not IsSupportedFileName('tool.exe') and not IsSupportedFileName('core.dll') and not IsSupportedFileName('model.gguf') and
+    not IsSupportedFileName('archive.zip') and not IsSupportedFileName('Main.class') and not IsSupportedFileName('unit.o'),
+    'v2.1 binary extensions rejected');
+  Chk(IsImageFileName('shot.PNG') and (not IsSupportedTextName('shot.PNG')), 'v2.1 image extensions routed separately');
+  Chk((FileLanguageOf('sample.pas') = 'pascal') and (FileLanguageOf('sample.py') = 'python') and
+    (FileLanguageOf('sample.rs') = 'rust'), 'v2.1 file language detection');
+  Chk((FileExtBadge('sample.pas') = 'PAS') and (FileExtBadge('README.md') = 'MD'), 'v2.1 file badge text');
+  Chk((FormatFileSize(512) = '512 B') and (FormatFileSize(2048) = '2.0 KB'), 'v2.1 file size formatting');
+  Chk((Pos('*.pas', SupportedFileDialogFilter) > 0) and (Pos('*.py', SupportedFileDialogFilter) > 0) and
+    (Pos('*.png', SupportedFileDialogFilter) > 0), 'v2.1 file dialog filter covers code and images');
+
+  EnsureDataDirs;
+  TmpFile := IncludeTrailingPathDelimiter(AppDataDir) + 'smoke_sample.pas';
+  FileContent := 'unit Smoke;' + #10 + 'interface' + #10 + '// 中文注释' + #10 + 'implementation' + #10 + 'end.';
+  WriteTextFileUtf8(TmpFile, FileContent);
+  try
+    try
+      FCheck := ReadChatFile(TmpFile);
+      try
+        Chk((FCheck.Name = 'smoke_sample.pas') and (FCheck.Lang = 'pascal') and
+          (Pos('中文注释', FCheck.Content) > 0) and not FCheck.Truncated, 'v2.1 read chat text file');
+      finally
+        FCheck.Free;
+      end;
+    except
+      Chk(False, 'v2.1 read chat text file');
+    end;
+
+    Sess := TChatSession.Create;
+    try
+      Msg1 := Sess.AddMessage(crUser);
+      Msg1.Text := '请解释这个单元';
+      Msg1.AddFile(TChatFile.Create('smoke_sample.pas', '.pas', 'pascal', FileContent, Length(FileContent), False));
+      S := BuildChatRequestJSON(Sess, '', 'local/qwen3-0.6b', 8, True, False, 6);
+      Chk((Pos('附加文件 1/1', S) > 0) and (Pos('文件名：smoke_sample.pas', S) > 0) and
+        (Pos('```pascal', S) > 0) and (Pos('中文注释', S) > 0) and (Pos('用户问题：请解释这个单元', S) > 0),
+        'v2.1 attached file injected into request json');
+      Json := nil;
+      try
+        Json := GetJSON(S);
+      except
+        Json := nil;
+      end;
+      Chk(Json <> nil, 'v2.1 file request is valid json');
+      if Json <> nil then
+        Json.Free;
+    finally
+      Sess.Free;
+    end;
+
+    // a binary extension is rejected with a clear message
+    TmpFile := IncludeTrailingPathDelimiter(AppDataDir) + 'smoke_bad.exe';
+    WriteTextFileUtf8(TmpFile, 'not really binary');
+    Caught := False;
+    try
+      FCheck := ReadChatFile(TmpFile);
+      FCheck.Free;
+    except
+      on E: Exception do
+        Caught := Pos('不支持的文件类型', E.Message) > 0;
+    end;
+    Chk(Caught, 'v2.1 unsupported extension rejected');
+  finally
+    DeleteFile(IncludeTrailingPathDelimiter(AppDataDir) + 'smoke_sample.pas');
+    DeleteFile(IncludeTrailingPathDelimiter(AppDataDir) + 'smoke_bad.exe');
+  end;
+  Chk(MakeSessionTitleEx('', False, True, 'smoke_sample.pas') = 'smoke_sample.pas',
+    'v2.1 file-only session title');
 
   ConOutLn(Format('SMOKE %s checks=%d failed=%d', ['RESULT:', GChecks, GFail]));
   if GFail = 0 then

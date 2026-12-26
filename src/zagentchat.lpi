@@ -114,6 +114,10 @@
                 <IsPartOfProject Value="True"/>
             </Unit>
             <Unit>
+                <Filename Value="ZAgentChat.Files.pas"/>
+                <IsPartOfProject Value="True"/>
+            </Unit>
+            <Unit>
                 <Filename Value="ZAgentChat.Settings.pas"/>
                 <ComponentName Value="SettingsForm"/>
                 <HasResources Value="True"/>

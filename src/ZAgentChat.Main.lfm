@@ -18,18 +18,47 @@ object AgentChatForm: TAgentChatForm
   OnDestroy = FormDestroy
   OnKeyDown = FormKeyDown
   OnShow = FormShow
-  Constraints.MinHeight = 680
-  Constraints.MinWidth = 1000
+  Constraints.MinHeight = 700
+  Constraints.MinWidth = 1040
+  object EditSearch: TEdit
+    Left = 46
+    Top = 132
+    Width = 180
+    Height = 24
+    BorderStyle = bsNone
+    Color = clWhite
+    TabOrder = 0
+    OnChange = EditSearchChange
+    OnEnter = EditSearchEnter
+    OnExit = EditSearchExit
+    OnKeyDown = EditSearchKeyDown
+  end
+  object LblSearchHint: TLabel
+    Left = 47
+    Top = 134
+    Width = 160
+    Height = 20
+    AutoSize = False
+    Caption = '搜索会话…'
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clGrayText
+    Font.Height = -13
+    Font.Name = 'Microsoft YaHei UI'
+    Font.Style = []
+    ParentFont = False
+    Transparent = False
+    OnClick = LblSearchHintClick
+  end
   object MemoInput: TMemo
     Left = 336
     Top = 732
     Width = 848
-    Height = 48
+    Height = 30
     BorderStyle = bsNone
     Color = clWhite
     ScrollBars = ssNone
-    TabOrder = 0
-    WantTabs = True
+    TabOrder = 1
+    WantTabs = False
     OnChange = MemoInputChange
     OnEnter = MemoInputEnter
     OnExit = MemoInputExit
@@ -41,7 +70,7 @@ object AgentChatForm: TAgentChatForm
     Width = 500
     Height = 22
     AutoSize = False
-    Caption = '输入消息，Enter 发送 · Shift+Enter 换行 · 支持粘贴图片'
+    Caption = '输入消息，Enter 发送 · Shift+Enter 换行 · 可拖入文件或粘贴图片'
     Font.Charset = DEFAULT_CHARSET
     Font.Color = clGrayText
     Font.Height = -14
@@ -52,18 +81,23 @@ object AgentChatForm: TAgentChatForm
     OnClick = LblPlaceholderClick
   end
   object OpenDialogImage: TOpenDialog
-    Filter = '图片文件 (*.png;*.jpg;*.jpeg;*.gif;*.bmp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp|所有文件 (*.*)|*.*'
+    Filter = '图片文件 (*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp|所有文件 (*.*)|*.*'
     Options = [ofHideReadOnly, ofAllowMultiSelect, ofFileMustExist]
     Title = '选择图片'
   end
+  object OpenDialogFile: TOpenDialog
+    Filter = '支持的文件|*.*'
+    Options = [ofHideReadOnly, ofAllowMultiSelect, ofFileMustExist]
+    Title = '添加文件到对话'
+  end
   object TimerAnim: TTimer
     Enabled = False
-    Interval = 360
+    Interval = 33
     OnTimer = TimerAnimTimer
   end
   object TimerToast: TTimer
     Enabled = False
-    Interval = 2600
+    Interval = 3400
     OnTimer = TimerToastTimer
   end
   object TimerConnect: TTimer

@@ -38,6 +38,27 @@ type
     property DataURL: string read FDataURL;
   end;
 
+  { TChatFile }
+
+  TChatFile = class
+  private
+    FName: string;
+    FExt: string;
+    FLang: string;
+    FContent: string;
+    FSizeBytes: Int64;
+    FTruncated: Boolean;
+  public
+    constructor Create(const AName, AExt, ALang, AContent: string;
+      ASizeBytes: Int64; ATruncated: Boolean);
+    property Name: string read FName;
+    property Ext: string read FExt;
+    property Lang: string read FLang;
+    property Content: string read FContent;
+    property SizeBytes: Int64 read FSizeBytes;
+    property Truncated: Boolean read FTruncated;
+  end;
+
   { TChatMessage }
 
   TChatMessage = class
@@ -48,13 +69,18 @@ type
     FModel: string;
     FIsError: Boolean;
     FImages: TList;
+    FFiles: TList;
     function GetImageCount: Integer;
     function GetImage(AIndex: Integer): TChatImage;
+    function GetFileCount: Integer;
+    function GetFile(AIndex: Integer): TChatFile;
   public
     constructor Create(ARole: TChatRole);
     destructor Destroy; override;
     procedure AddImage(AImage: TChatImage);
     procedure ClearImages;
+    procedure AddFile(AFile: TChatFile);
+    procedure ClearFiles;
     property Role: TChatRole read FRole;
     property Text: string read FText write FText;
     property TimeText: string read FTime write FTime;
@@ -62,6 +88,8 @@ type
     property IsError: Boolean read FIsError write FIsError;
     property ImageCount: Integer read GetImageCount;
     property Images[AIndex: Integer]: TChatImage read GetImage;
+    property FileCount: Integer read GetFileCount;
+    property Files[AIndex: Integer]: TChatFile read GetFile;
   end;
 
   { TChatSession }
@@ -119,6 +147,8 @@ function NewMessageTime: string;
 function IsoNow: string;
 function CollapseWhitespace(const S: string): string;
 function MakeSessionTitle(const AText: string; AHasImage: Boolean): string;
+function MakeSessionTitleEx(const AText: string; AHasImage, AHasFile: Boolean;
+  const AFirstName: string): string;
 
 implementation
 
@@ -490,6 +520,22 @@ begin
 end;
 
 { --------------------------------------------------------------------------- }
+{ TChatFile                                                                   }
+{ --------------------------------------------------------------------------- }
+
+constructor TChatFile.Create(const AName, AExt, ALang, AContent: string;
+  ASizeBytes: Int64; ATruncated: Boolean);
+begin
+  inherited Create;
+  FName := AName;
+  FExt := AExt;
+  FLang := ALang;
+  FContent := AContent;
+  FSizeBytes := ASizeBytes;
+  FTruncated := ATruncated;
+end;
+
+{ --------------------------------------------------------------------------- }
 { TChatMessage                                                                }
 { --------------------------------------------------------------------------- }
 
@@ -498,12 +544,15 @@ begin
   inherited Create;
   FRole := ARole;
   FImages := TList.Create;
+  FFiles := TList.Create;
 end;
 
 destructor TChatMessage.Destroy;
 begin
   ClearImages;
+  ClearFiles;
   FImages.Free;
+  FFiles.Free;
   inherited Destroy;
 end;
 
@@ -529,6 +578,30 @@ begin
   for I := 0 to FImages.Count - 1 do
     TChatImage(FImages[I]).Free;
   FImages.Clear;
+end;
+
+function TChatMessage.GetFileCount: Integer;
+begin
+  Result := FFiles.Count;
+end;
+
+function TChatMessage.GetFile(AIndex: Integer): TChatFile;
+begin
+  Result := TChatFile(FFiles[AIndex]);
+end;
+
+procedure TChatMessage.AddFile(AFile: TChatFile);
+begin
+  FFiles.Add(AFile);
+end;
+
+procedure TChatMessage.ClearFiles;
+var
+  I: Integer;
+begin
+  for I := 0 to FFiles.Count - 1 do
+    TChatFile(FFiles[I]).Free;
+  FFiles.Clear;
 end;
 
 { --------------------------------------------------------------------------- }
@@ -664,6 +737,27 @@ begin
   if T = '' then
   begin
     if AHasImage then
+      Result := '图片对话'
+    else
+      Result := '新对话';
+    Exit;
+  end;
+  if Utf8Length(T) > 18 then
+    T := Utf8Ellipsize(T, 18);
+  Result := T;
+end;
+
+function MakeSessionTitleEx(const AText: string; AHasImage, AHasFile: Boolean;
+  const AFirstName: string): string;
+var
+  T: string;
+begin
+  T := CollapseWhitespace(AText);
+  if T = '' then
+  begin
+    if AHasFile and (AFirstName <> '') then
+      Result := Utf8Ellipsize(AFirstName, 18)
+    else if AHasImage then
       Result := '图片对话'
     else
       Result := '新对话';

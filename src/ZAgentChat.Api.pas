@@ -314,20 +314,67 @@ begin
   Result := Result + '"';
 end;
 
+function FenceFor(const AContent: string): string;
+begin
+  Result := '```';
+  while Pos(Result, AContent) > 0 do
+    Result := Result + '`';
+end;
+
+function BuildUserContentText(AMsg: TChatMessage): string;
+var
+  I: Integer;
+  F: TChatFile;
+  Fence, Lang, Head, Sep, FilesPart: string;
+  TotalChars: Integer;
+begin
+  if AMsg.FileCount = 0 then
+    Exit(AMsg.Text);
+  Sep := '';
+  TotalChars := 0;
+  FilesPart := '';
+  for I := 0 to AMsg.FileCount - 1 do
+  begin
+    F := AMsg.Files[I];
+    Fence := FenceFor(F.Content);
+    Lang := F.Lang;
+    Head := '[附加文件 ' + IntToStr(I + 1) + '/' + IntToStr(AMsg.FileCount) + ']' + #10 +
+      '文件名：' + F.Name + #10 +
+      '大小：' + IntToStr(F.SizeBytes) + ' 字节' + #10;
+    if F.Lang <> '' then
+      Head := Head + '语言：' + F.Lang + #10;
+    if F.Truncated then
+      Head := Head + '说明：文件较长，以下仅包含前面的内容（已截断）' + #10;
+    Head := Head + Fence + Lang + #10 + F.Content + #10 + Fence + #10 + '[文件结束]';
+    if (TotalChars > 0) and (TotalChars + Length(Head) > 90000) then
+      Break;
+    FilesPart := FilesPart + Sep + Head;
+    Sep := #10 + #10;
+    Inc(TotalChars, Length(Head));
+  end;
+  if Trim(AMsg.Text) = '' then
+    Result := FilesPart + #10 + #10 + '请阅读以上附加文件，概括内容并指出重点或值得改进的地方。'
+  else
+    Result := FilesPart + #10 + #10 + '用户问题：' + AMsg.Text;
+  Result := TrimLeft(Result);
+end;
+
 function MessageToJson(AMsg: TChatMessage): string;
 var
   I: Integer;
   Img: TChatImage;
   Parts: string;
+  BodyText: string;
 begin
   if AMsg.Role = crUser then
   begin
+    BodyText := BuildUserContentText(AMsg);
     if AMsg.ImageCount = 0 then
-      Result := '{"role":"user","content":' + JsonEscapeStr(AMsg.Text) + '}'
+      Result := '{"role":"user","content":' + JsonEscapeStr(BodyText) + '}'
     else
     begin
       Parts := '{"role":"user","content":[';
-      Parts := Parts + '{"type":"text","text":' + JsonEscapeStr(AMsg.Text) + '}';
+      Parts := Parts + '{"type":"text","text":' + JsonEscapeStr(BodyText) + '}';
       for I := 0 to AMsg.ImageCount - 1 do
       begin
         Img := AMsg.Images[I];
@@ -344,7 +391,7 @@ end;
 function MessageUsable(AMsg: TChatMessage): Boolean;
 begin
   if AMsg.Role = crUser then
-    Result := (Trim(AMsg.Text) <> '') or (AMsg.ImageCount > 0)
+    Result := (Trim(AMsg.Text) <> '') or (AMsg.ImageCount > 0) or (AMsg.FileCount > 0)
   else
     Result := (not AMsg.IsError) and (Trim(AMsg.Text) <> '');
 end;

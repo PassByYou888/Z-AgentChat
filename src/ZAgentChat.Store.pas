@@ -405,11 +405,12 @@ function LoadSession(const AFile: string): TChatSession;
 var
   FS: TFileStream;
   Root: TJSONData;
-  Obj, MsgObj, ImgObj: TJSONObject;
-  Msgs, Imgs: TJSONArray;
+  Obj, MsgObj, ImgObj, FileObj: TJSONObject;
+  Msgs, Imgs, FilesArr: TJSONArray;
   I, J: Integer;
   Msg: TChatMessage;
   Img: TChatImage;
+  FileItem: TChatFile;
   Role: string;
 begin
   Result := nil;
@@ -472,6 +473,24 @@ begin
               Img.Free;
           end;
         end;
+        FilesArr := MsgObj.Get('files', TJSONArray(nil));
+        if FilesArr <> nil then
+        begin
+          for J := 0 to FilesArr.Count - 1 do
+          begin
+            if FilesArr.Items[J].JSONType <> jtObject then
+              Continue;
+            FileObj := TJSONObject(FilesArr.Items[J]);
+            FileItem := TChatFile.Create(
+              JStr(FileObj, 'name', 'file'),
+              JStr(FileObj, 'ext', ''),
+              JStr(FileObj, 'lang', ''),
+              JStr(FileObj, 'content', ''),
+              FileObj.Get('size', Int64(0)),
+              JBool(FileObj, 'truncated', False));
+            Msg.AddFile(FileItem);
+          end;
+        end;
       end;
     end;
   finally
@@ -485,6 +504,7 @@ var
   I, J: Integer;
   Msg: TChatMessage;
   Img: TChatImage;
+  FileItem: TChatFile;
 begin
   SL := TStringList.Create;
   try
@@ -521,6 +541,26 @@ begin
         SL.Add('          "name": ' + JsonEscape(Img.Name) + ',');
         SL.Add('          "data_url": ' + JsonEscape(Img.DataURL));
         if J < Msg.ImageCount - 1 then
+          SL.Add('        },')
+        else
+          SL.Add('        }');
+      end;
+      SL.Add('      ],');
+      SL.Add('      "files": [');
+      for J := 0 to Msg.FileCount - 1 do
+      begin
+        FileItem := Msg.Files[J];
+        SL.Add('        {');
+        SL.Add('          "name": ' + JsonEscape(FileItem.Name) + ',');
+        SL.Add('          "ext": ' + JsonEscape(FileItem.Ext) + ',');
+        SL.Add('          "lang": ' + JsonEscape(FileItem.Lang) + ',');
+        SL.Add('          "size": ' + IntToStr(FileItem.SizeBytes) + ',');
+        if FileItem.Truncated then
+          SL.Add('          "truncated": true,')
+        else
+          SL.Add('          "truncated": false,');
+        SL.Add('          "content": ' + JsonEscape(FileItem.Content));
+        if J < Msg.FileCount - 1 then
           SL.Add('        },')
         else
           SL.Add('        }');

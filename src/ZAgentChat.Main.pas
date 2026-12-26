@@ -3,12 +3,14 @@ unit ZAgentChat.Main;
 { Z-AgentChat - desktop chat client for the Z-AgentHub relay gateway.
   Copyright (c) 2026 Lao Zhang (PassByYou888). MIT License, see LICENSE. }
 
+{ Main window of Z-AgentChat (v2.1 redesign).
 
-{ Main window of Z-AgentChat.
-  UI production follows the Z-Studio 2.10 LCL standard: the .lfm form file owns
-  the control skeleton (native TMemo composer, dialogs, timers, placeholder
-  label); the form paints its own theme (light/dark) in FormPaint from a hit
-  table rebuilt on every paint, and routes clicks through that table. }
+  The form declares its native skeleton in ZAgentChat.Main.lfm (composer memo,
+  search edit, open dialogs, timers) and paints the conversation surface on a
+  double-buffered LCL canvas from semantic theme tokens. All hit targets are
+  rebuilt while painting so mouse and keyboard behaviour stay in sync with the
+  pixels. Files can be dropped on the window, picked from the file dialog or
+  pasted as clipboard screenshots. }
 
 {$mode objfpc}{$H+}
 {$codepage utf8}
@@ -20,32 +22,37 @@ uses
   StdCtrls, Clipbrd, LCLType,
   ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.Api, ZAgentChat.Theme,
   ZAgentChat.Markdown, ZAgentChat.Settings, ZAgentChat.Models,
-  ZAgentChat.Runtime, ZAgentChat.ModelCenter;
+  ZAgentChat.Runtime, ZAgentChat.ModelCenter, ZAgentChat.Files, Windows, ShellApi;
 
 type
   TConnState = (csUnknown, csOnline, csOffline);
 
   THitKind = (hkNone, hkNewChat, hkSession, hkSessionDelete, hkTheme, hkSettings,
-    hkModelChip, hkModelItem, hkSend, hkStop, hkAttach, hkRemoveAttach,
-    hkSuggestion, hkScrollTrack, hkCopyAnswer, hkModelCenter, hkAgentChip);
+    hkModelChip, hkModelItem, hkSend, hkStop, hkAttachFile, hkAttachImage,
+    hkRemoveImage, hkRemoveFile, hkSuggestion, hkScrollTrack, hkScrollBottom,
+    hkCopyAnswer, hkCopyCode, hkModelCenter, hkAgentChip, hkRetry,
+    hkRegenerate, hkRetryBoot);
 
   THitTarget = record
     Kind: THitKind;
     R: TRect;
     Index: Integer;
+    Text: string;
   end;
 
   TRunRows = array of TRunArray;
   TIntArray = array of Integer;
 
-  { TDrawItem - one painted element inside a message block (content coordinates) }
+  { One painted element inside a message block (content coordinates) }
   TDrawItem = record
-    Kind: Integer;        // see IK_* constants
+    Kind: Integer;        // IK_* constants below
     X, Y, W, H: Integer;
-    Runs: TRunArray;      // text rows, or wrapped code lines for code blocks
-    Text: string;
+    Runs: TRunArray;      // wrapped text rows or wrapped code lines
+    Text: string;         // raw text (code body, labels, metadata)
     Lang: string;
     ImgIndex: Integer;
+    FileIndex: Integer;
+    AuxIndex: Integer;    // per-block hover id (code copy button)
   end;
 
   TMsgLayout = record
@@ -59,10 +66,24 @@ type
     Items: array of TDrawItem;
   end;
 
+  TAttachLayoutItem = record
+    Kind: Integer;        // 0 image, 1 file
+    Index: Integer;
+    R: TRect;
+  end;
+
+  TSearchKind = (skNone, skNewChat, skSession, skSessionDelete, skTheme, skSettings,
+    skStatus, skModelChip, skAgentChip, skSend, skStop, skAttachFile, skAttachImage,
+    skRemoveImage, skRemoveFile, skSuggestion, skScrollBottom, skCopyAnswer,
+    skCopyCode, skRetry, skRegenerate, skRetryBoot);
+
   TAgentChatForm = class(TForm)
     MemoInput: TMemo;
     LblPlaceholder: TLabel;
+    EditSearch: TEdit;
+    LblSearchHint: TLabel;
     OpenDialogImage: TOpenDialog;
+    OpenDialogFile: TOpenDialog;
     TimerAnim: TTimer;
     TimerToast: TTimer;
     TimerConnect: TTimer;
@@ -76,11 +97,16 @@ type
     procedure MemoInputExit(Sender: TObject);
     procedure MemoInputKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure LblPlaceholderClick(Sender: TObject);
+    procedure EditSearchChange(Sender: TObject);
+    procedure EditSearchEnter(Sender: TObject);
+    procedure EditSearchExit(Sender: TObject);
+    procedure EditSearchKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure LblSearchHintClick(Sender: TObject);
     procedure TimerAnimTimer(Sender: TObject);
     procedure TimerToastTimer(Sender: TObject);
     procedure TimerConnectTimer(Sender: TObject);
   private
-    { window events wired in code (same as the Z-AgentHub desktop console) }
+    { window events wired in code }
     procedure FormPaintEvt(Sender: TObject);
     procedure FormResizeEvt(Sender: TObject);
     procedure FormMouseDownEvt(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -88,6 +114,7 @@ type
     procedure FormMouseUpEvt(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
     procedure FormMouseWheelEvt(Sender: TObject; Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint; var Handled: Boolean);
     procedure AppIdleEvt(Sender: TObject; var Done: Boolean);
+    procedure FormDropFilesEvt(Sender: TObject; const FileNames: array of String);
 
   private
     { data / state }
@@ -96,13 +123,16 @@ type
     FSettings: TAppSettings;
     FSessions: TList;
     FCurrent: TChatSession;
+    FVisible: TIntArray;
+    FSessionQuery: string;
     FTheme: TThemeKind;
     FPal: TPalette;
     FModels: TModelInfoArray;
     FModelsLoaded: Boolean;
     FModel: string;
     FConnState: TConnState;
-    FAttachments: TList;
+    FImages: TList;
+    FFiles: TList;
     FStreaming: Boolean;
     FStreamMsg: TChatMessage;
     FRequest: TChatRequest;
@@ -115,30 +145,36 @@ type
     FHitList: array of THitTarget;
     FHitCount: Integer;
     FMsgLayouts: array of TMsgLayout;
-    FContentH, FViewH, FScrollY: Integer;
+    FContentH, FViewH, FScrollY, FScrollTarget: Integer;
+    FScrollAnimating: Boolean;
     FStickBottom: Boolean;
+    FSnapScroll: Boolean;
+    FUnseenAway: Boolean;
     FDragScroll: Boolean;
     FDragOffset: Integer;
     FLastClickY: Integer;
     FThumbRect: TRect;
+    FScrollBottomRect: TRect;
     FSessionScroll: Integer;
     FComposerTop, FComposerH: Integer;
     FComposerCard: TRect;
-    FAttachRowRect: TRect;
     FMemoRect: TRect;
     FSendBtnRect: TRect;
-    FAttachBtnRect: TRect;
-    FBtnRowTop: Integer;
+    FAttachFileBtnRect: TRect;
+    FAttachImageBtnRect: TRect;
     FModelChipRect: TRect;
     FThemeBtnRect: TRect;
     FSettingsBtnRect: TRect;
     FTopThemeBtnRect: TRect;
     FNewChatRect: TRect;
+    FSearchRect: TRect;
     FInputLines: Integer;
     FNeedChatLayout: Boolean;
     FMemoFocused: Boolean;
+    FSearchFocused: Boolean;
     FShotPath: string;
     FDemoMode: Boolean;
+    FDemoEmpty: Boolean;
     FShotDone: Boolean;
     FNeedInitialRefresh: Boolean;
     { automation / runtime state }
@@ -152,19 +188,31 @@ type
     FAgentChipRect: TRect;
     FLocalCount: Integer;
     FLocalAlias: string;
+    FAttachLayout: array of TAttachLayoutItem;
+    FAttachAreaH: Integer;
 
     { hit table }
     procedure ClearHits;
-    procedure AddHit(AKind: THitKind; const AR: TRect; AIndex: Integer);
+    procedure AddHit(AKind: THitKind; const AR: TRect; AIndex: Integer;
+      const AText: string = '');
     function HitAt(X, Y: Integer): Integer;
     procedure HandleHit(const H: THitTarget);
     function IsHover(AKind: THitKind; AIndex: Integer): Boolean;
 
     { layout }
+    function ChatColumnLeft: Integer;
+    function ChatColumnRight: Integer;
+    function ChatColumnW: Integer;
+    procedure UpdateChromeLayout;
     procedure UpdateComposerLayout;
+    procedure LayoutAttachmentItems(AWidth: Integer);
     function ComposerTextWidth: Integer;
     function MemoVisualLines: Integer;
     procedure ClampScroll;
+    procedure AnimateScrollTo(ATarget: Integer; ASnap: Boolean = False);
+    procedure ScrollChatBy(ADelta: Integer);
+    procedure RebuildVisibleSessions;
+    function SessionPreview(S: TChatSession): string;
     procedure BuildChatLayout;
     function WrapMessageText(const AText: string; AMaxW: Integer; APoints: Double;
       AMarkdown: Boolean; out ARows: TRunRows; out ARowWs: TIntArray): Integer;
@@ -178,7 +226,7 @@ type
     procedure DrawSidebar(W, H: Integer);
     procedure DrawTopBar(W, H: Integer);
     procedure DrawChatArea(W, H: Integer);
-    procedure DrawEmptyState(CX, CY: Integer);
+    procedure DrawEmptyState(CX, CY, ColW: Integer);
     procedure DrawMessages(ViewLeft, ViewRight, ViewTop, ViewBottom: Integer);
     procedure DrawComposer(W, H: Integer);
     procedure DrawModelMenu(W, H: Integer);
@@ -200,14 +248,21 @@ type
     procedure StopManagedRuntime;
     procedure RefreshLocalCount;
     procedure DoSelectModel(AIndex: Integer);
+    procedure DoAttachFiles;
     procedure DoAttachImages;
+    procedure AddPathsAsAttachments(const APaths: TStringArray);
     procedure DoPasteClipboardImage;
-    procedure RemoveAttachment(AIndex: Integer);
+    procedure RemoveImageAttachment(AIndex: Integer);
+    procedure RemoveFileAttachment(AIndex: Integer);
     procedure ClearAttachments;
+    function FileAttachChars: Integer;
     procedure DoSuggestion(AIndex: Integer);
     procedure DoSend;
+    procedure StartAssistantReply;
+    procedure DoRegenerateLast;
     procedure DoStop;
     procedure CopyAnswer(AMsgIndex: Integer);
+    procedure CopyCode(const ACode: string);
     procedure RefreshModels(AShowToast: Boolean);
     function ResolveDefaultModel: string;
     function ModelIndexById(const AId: string): Integer;
@@ -222,7 +277,6 @@ type
     function MakeDemoImage: TChatImage;
     procedure CaptureClient(const APath: string);
   public
-    { used by smoke / tests to inspect the current model choice }
     property CurrentModel: string read FModel;
   end;
 
@@ -232,29 +286,36 @@ var
 implementation
 
 {$IFDEF MSWINDOWS}
-uses Windows;
 {$ENDIF}
 
 {$R *.lfm}
 
 const
-  SIDEBAR_W = 288;
-  TOPBAR_H = 64;
-  SCROLLBAR_W = 14;
-  PADX = 14;
-  PADY = 10;
-  IMG_SIZE = 96;
-  IMG_GAP = 6;
-  LINE_H = 22;
-  CODE_LINE_H = 19;
-  MEMO_LINE_H = 21;
-  MSG_GAP = 18;
+  SIDEBAR_W = 276;
+  TOPBAR_H = 62;
+  SCROLLBAR_W = 12;
+  CHAT_MAX_W = 860;
+  PADX = 16;
+  PADY = 12;
+  IMG_SIZE = 132;
+  IMG_GAP = 8;
+  FILE_CARD_W = 208;
+  FILE_CARD_H = 48;
+  FILE_CARD_GAP = 8;
+  LINE_H = 23;
+  CODE_LINE_H = 20;
+  MEMO_LINE_H = 22;
+  MSG_GAP = 20;
 
   IK_TEXT = 0;
   IK_CODE = 1;
   IK_IMAGE = 2;
   IK_META = 3;
   IK_THINK = 4;
+  IK_FILE = 5;
+  IK_ERR_TITLE = 6;
+  IK_RETRY = 7;
+  IK_ACTIONS = 8;
 
 function InRect(X, Y: Integer; const R: TRect): Boolean;
 begin
@@ -283,12 +344,17 @@ begin
   Result := S;
 end;
 
+function ShortModelId(const AId: string): string;
+begin
+  Result := AId;
+  if Pos('local/', Result) = 1 then
+    Result := Copy(Result, 7, MaxInt);
+end;
+
 function ShortSessionTime(const AIso: string): string;
 var
   Today: string;
 begin
-  // ISO text is "yyyy-mm-ddThh:nn:ss"; parse by fixed positions so the
-  // result never depends on locale date/time separators.
   Result := '';
   if Length(AIso) < 16 then
     Exit;
@@ -307,6 +373,21 @@ begin
     Result := AFalse;
 end;
 
+function IfInt(ACond: Boolean; ATrue, AFalse: Integer): Integer;
+begin
+  if ACond then
+    Result := ATrue
+  else
+    Result := AFalse;
+end;
+
+procedure FillBox(ACanvas: TCanvas; const R: TRect; AColor: TColor);
+begin
+  ACanvas.Brush.Style := bsSolid;
+  ACanvas.Brush.Color := AColor;
+  ACanvas.FillRect(R);
+end;
+
 function HasParamValue(const AName, AValue: string): Boolean;
 var
   I: Integer;
@@ -319,6 +400,16 @@ begin
     if (P = AName + '=' + AValue) or ((P = AName) and (I < ParamCount) and (ParamStr(I + 1) = AValue)) then
       Exit(True);
   end;
+end;
+
+function HasFlagParam(const AFlag: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to ParamCount do
+    if ParamStr(I) = AFlag then
+      Exit(True);
+  Result := False;
 end;
 
 function ExtractDemoShotPath: string;
@@ -338,8 +429,190 @@ begin
 end;
 
 { --------------------------------------------------------------------------- }
+{ Small painted glyphs                                                        }
+{ --------------------------------------------------------------------------- }
+
+procedure DrawPlusGlyph(ACanvas: TCanvas; CX, CY, ASize: Integer; AColor: TColor; AWidth: Integer = 2);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := AWidth;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.MoveTo(CX - ASize, CY);
+  ACanvas.LineTo(CX + ASize + 1, CY);
+  ACanvas.MoveTo(CX, CY - ASize);
+  ACanvas.LineTo(CX, CY + ASize + 1);
+  ACanvas.Pen.Style := psClear;
+end;
+
+procedure DrawChevronDown(ACanvas: TCanvas; CX, CY: Integer; AColor: TColor; ASize: Integer = 4);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 2;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.MoveTo(CX - ASize, CY - ASize div 2);
+  ACanvas.LineTo(CX, CY + ASize div 2);
+  ACanvas.LineTo(CX + ASize, CY - ASize div 2);
+  ACanvas.Pen.Style := psClear;
+end;
+
+procedure DrawCheckGlyph(ACanvas: TCanvas; CX, CY: Integer; AColor: TColor);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 2;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.MoveTo(CX - 5, CY);
+  ACanvas.LineTo(CX - 1, CY + 4);
+  ACanvas.LineTo(CX + 6, CY - 5);
+  ACanvas.Pen.Style := psClear;
+end;
+
+procedure DrawCloseGlyph(ACanvas: TCanvas; CX, CY, ASize: Integer; AColor: TColor);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 2;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.MoveTo(CX - ASize, CY - ASize);
+  ACanvas.LineTo(CX + ASize + 1, CY + ASize + 1);
+  ACanvas.MoveTo(CX + ASize, CY - ASize);
+  ACanvas.LineTo(CX - ASize, CY + ASize + 1);
+  ACanvas.Pen.Style := psClear;
+end;
+
+procedure DrawSearchGlyph(ACanvas: TCanvas; CX, CY: Integer; AColor: TColor);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 2;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.Brush.Style := bsClear;
+  ACanvas.Ellipse(CX - 6, CY - 6, CX + 3, CY + 3);
+  ACanvas.MoveTo(CX + 2, CY + 2);
+  ACanvas.LineTo(CX + 7, CY + 7);
+  ACanvas.Pen.Style := psClear;
+end;
+
+procedure DrawArrowUpGlyph(ACanvas: TCanvas; CX, CY: Integer; AColor: TColor);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 2;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.MoveTo(CX, CY + 8);
+  ACanvas.LineTo(CX, CY - 7);
+  ACanvas.MoveTo(CX - 6, CY - 1);
+  ACanvas.LineTo(CX, CY - 7);
+  ACanvas.LineTo(CX + 6, CY - 1);
+  ACanvas.Pen.Style := psClear;
+end;
+
+procedure DrawCopyGlyph(ACanvas: TCanvas; CX, CY: Integer; AColor: TColor);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 1;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.Brush.Style := bsClear;
+  ACanvas.Rectangle(CX - 2, CY - 2, CX + 6, CY + 6);
+  ACanvas.Rectangle(CX - 6, CY - 6, CX + 2, CY + 2);
+  ACanvas.Pen.Style := psClear;
+end;
+
+procedure DrawFileGlyph(ACanvas: TCanvas; X, Y: Integer; AColor: TColor);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 1;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.Brush.Style := bsClear;
+  ACanvas.MoveTo(X + 2, Y);
+  ACanvas.LineTo(X + 8, Y);
+  ACanvas.LineTo(X + 12, Y + 4);
+  ACanvas.LineTo(X + 12, Y + 15);
+  ACanvas.LineTo(X + 2, Y + 15);
+  ACanvas.LineTo(X + 2, Y);
+  ACanvas.MoveTo(X + 8, Y);
+  ACanvas.LineTo(X + 8, Y + 4);
+  ACanvas.LineTo(X + 12, Y + 4);
+  ACanvas.Pen.Style := psClear;
+end;
+
+procedure DrawImageGlyph(ACanvas: TCanvas; X, Y: Integer; AColor: TColor);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 1;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.Brush.Style := bsClear;
+  ACanvas.Rectangle(X, Y, X + 15, Y + 13);
+  ACanvas.MoveTo(X + 2, Y + 10);
+  ACanvas.LineTo(X + 6, Y + 6);
+  ACanvas.LineTo(X + 9, Y + 9);
+  ACanvas.LineTo(X + 11, Y + 7);
+  ACanvas.LineTo(X + 14, Y + 10);
+  ACanvas.Pen.Style := psClear;
+  ACanvas.Brush.Style := bsSolid;
+  ACanvas.Brush.Color := AColor;
+  ACanvas.Ellipse(X + 10, Y + 3, X + 12, Y + 5);
+end;
+
+procedure DrawMoonGlyph(ACanvas: TCanvas; CX, CY: Integer; AColor: TColor; ADark: Boolean;
+  ACutColor: TColor = clNone);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 2;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.Brush.Style := bsClear;
+  if ADark then
+  begin
+    // sun in dark mode
+    ACanvas.Ellipse(CX - 5, CY - 5, CX + 6, CY + 6);
+    ACanvas.MoveTo(CX, CY - 9);
+    ACanvas.LineTo(CX, CY - 7);
+    ACanvas.MoveTo(CX, CY + 7);
+    ACanvas.LineTo(CX, CY + 9);
+    ACanvas.MoveTo(CX - 9, CY);
+    ACanvas.LineTo(CX - 7, CY);
+    ACanvas.MoveTo(CX + 7, CY);
+    ACanvas.LineTo(CX + 9, CY);
+  end
+  else
+  begin
+    // crescent moon: filled disc with a second disc carved out in the button colour
+    if ACutColor = clNone then
+      ACutColor := clWhite;
+    ACanvas.Pen.Style := psClear;
+    ACanvas.Brush.Style := bsSolid;
+    ACanvas.Brush.Color := AColor;
+    ACanvas.Ellipse(CX - 7, CY - 7, CX + 7, CY + 7);
+    ACanvas.Brush.Color := ACutColor;
+    ACanvas.Ellipse(CX - 1, CY - 9, CX + 13, CY + 5);
+  end;
+  ACanvas.Pen.Style := psClear;
+  ACanvas.Brush.Style := bsSolid;
+end;
+
+procedure DrawSlidersGlyph(ACanvas: TCanvas; CX, CY: Integer; AColor: TColor);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 2;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.MoveTo(CX - 7, CY - 4);
+  ACanvas.LineTo(CX + 7, CY - 4);
+  ACanvas.MoveTo(CX - 7, CY + 4);
+  ACanvas.LineTo(CX + 7, CY + 4);
+  ACanvas.Pen.Style := psClear;
+  ACanvas.Brush.Style := bsSolid;
+  ACanvas.Brush.Color := AColor;
+  ACanvas.Ellipse(CX - 3, CY - 7, CX + 2, CY - 2);
+  ACanvas.Ellipse(CX - 1, CY + 2, CX + 4, CY + 7);
+end;
+
+{ --------------------------------------------------------------------------- }
 { Form lifecycle                                                              }
 { --------------------------------------------------------------------------- }
+
+function IfDouble(ACond: Boolean; ATrue, AFalse: Double): Double;
+begin
+  if ACond then
+    Result := ATrue
+  else
+    Result := AFalse;
+end;
 
 procedure TAgentChatForm.FormCreate(Sender: TObject);
 begin
@@ -354,13 +627,16 @@ begin
   FSettings := TAppSettings.Create;
   FSettings.Load(SettingsFile);
   FSessions := TList.Create;
-  FAttachments := TList.Create;
+  FImages := TList.Create;
+  FFiles := TList.Create;
   FConnState := csUnknown;
   FHoverKind := hkNone;
   FHoverIndex := -1;
   FHoverMsg := -1;
   FStickBottom := True;
+  FSnapScroll := True;
   FNeedChatLayout := True;
+  FSessionQuery := '';
 
   if FSettings.Theme = 'dark' then
     FTheme := tkDark
@@ -368,11 +644,12 @@ begin
     FTheme := tkLight;
   FPal := GetThemePalette(FTheme);
 
-  // command line switches that only matter for screenshots / demos
   FShotPath := ExtractDemoShotPath;
   FDemoMode := FShotPath <> '';
+  FDemoEmpty := FDemoMode and HasFlagParam('--demo-empty');
   if FDemoMode then
   begin
+    FStickBottom := False;
     if HasParamValue('--theme', 'dark') then
       FTheme := tkDark
     else if HasParamValue('--theme', 'light') then
@@ -383,7 +660,11 @@ begin
   EnsureDataDirs;
   LoadAllSessions(FSessions);
   if FDemoMode then
-    BuildDemoData
+  begin
+    BuildDemoData;
+    if FDemoEmpty then
+      FCurrent := nil;
+  end
   else if FSessions.Count > 0 then
     FCurrent := TChatSession(FSessions[0])
   else
@@ -414,11 +695,26 @@ begin
   LblPlaceholder.Font.Height := FontPx(10.5);
   LblPlaceholder.Color := FPal.Card;
   LblPlaceholder.Font.Color := FPal.TextFaint;
+  EditSearch.Font.Name := UiFontName;
+  EditSearch.Font.Height := FontPx(9.5);
+  EditSearch.Font.Color := FPal.Text;
+  EditSearch.Color := FPal.Card;
+  LblSearchHint.Font.Name := UiFontName;
+  LblSearchHint.Font.Height := FontPx(9.5);
+  LblSearchHint.Color := FPal.Card;
+  LblSearchHint.Font.Color := FPal.TextFaint;
   MemoInput.SendToBack;
+  LblPlaceholder.BringToFront;
+  LblSearchHint.Visible := False;
+  EditSearch.TextHint := '搜索会话…';
+  OpenDialogFile.Filter := SupportedFileDialogFilter;
+  RebuildVisibleSessions;
+  UpdateChromeLayout;
+  UpdateComposerLayout;
 
   FInitialized := True;
-  UpdateComposerLayout;
-  UpdatePlaceholder;
+  AllowDropFiles := True;
+  OnDropFiles := @FormDropFilesEvt;
 end;
 
 procedure TAgentChatForm.FormDestroy(Sender: TObject);
@@ -435,7 +731,8 @@ begin
     FreeAndNil(FBootThread);
   end;
   ClearAttachments;
-  FAttachments.Free;
+  FImages.Free;
+  FFiles.Free;
   if FSessions <> nil then
   begin
     for I := 0 to FSessions.Count - 1 do
@@ -450,11 +747,17 @@ begin
   if FShowEntered then
     Exit;
   FShowEntered := True;
+  UpdateChromeLayout;
   UpdateComposerLayout;
   UpdatePlaceholder;
   TimerConnect.Enabled := True;
   FNeedInitialRefresh := True;
   Application.OnIdle := @AppIdleEvt;
+  if MemoInput.HandleAllocated then
+    DragAcceptFiles(MemoInput.Handle, True);
+  if EditSearch.HandleAllocated then
+    DragAcceptFiles(EditSearch.Handle, True);
+  MemoInput.SetFocus;
 end;
 
 procedure TAgentChatForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
@@ -505,6 +808,37 @@ begin
   begin
     DoNewChat;
     Key := 0;
+  end
+  else if (Key = Ord('O')) and (ssCtrl in Shift) then
+  begin
+    DoAttachFiles;
+    Key := 0;
+  end
+  else if (Key = Ord('V')) and (ssCtrl in Shift) and (not (ssShift in Shift)) then
+  begin
+    if (ActiveControl <> MemoInput) and Clipboard.HasFormat(CF_Picture) then
+    begin
+      DoPasteClipboardImage;
+      Key := 0;
+    end;
+  end
+  else if (ActiveControl <> MemoInput) and (Key in [VK_PRIOR, VK_NEXT, VK_HOME, VK_END]) then
+  begin
+    if Key = VK_PRIOR then
+      ScrollChatBy(-Max(120, FViewH - 80))
+    else if Key = VK_NEXT then
+      ScrollChatBy(Max(120, FViewH - 80))
+    else if Key = VK_HOME then
+    begin
+      FStickBottom := False;
+      AnimateScrollTo(0);
+    end
+    else if Key = VK_END then
+    begin
+      FStickBottom := True;
+      AnimateScrollTo(Max(0, FContentH - FViewH));
+    end;
+    Key := 0;
   end;
 end;
 
@@ -529,7 +863,7 @@ begin
     Application.OnIdle := nil;
     Application.ProcessMessages;
     Update;
-    Sleep(100);
+    Sleep(120);
     Application.ProcessMessages;
     Update;
     CaptureClient(FShotPath);
@@ -540,7 +874,7 @@ begin
 end;
 
 { --------------------------------------------------------------------------- }
-{ Memo / composer events                                                      }
+{ Memo / search / composer events                                             }
 { --------------------------------------------------------------------------- }
 
 procedure TAgentChatForm.MemoInputChange(Sender: TObject);
@@ -557,12 +891,14 @@ procedure TAgentChatForm.MemoInputEnter(Sender: TObject);
 begin
   FMemoFocused := True;
   UpdatePlaceholder;
+  Invalidate;
 end;
 
 procedure TAgentChatForm.MemoInputExit(Sender: TObject);
 begin
   FMemoFocused := False;
   UpdatePlaceholder;
+  Invalidate;
 end;
 
 procedure TAgentChatForm.LblPlaceholderClick(Sender: TObject);
@@ -570,11 +906,54 @@ begin
   MemoInput.SetFocus;
 end;
 
+procedure TAgentChatForm.LblSearchHintClick(Sender: TObject);
+begin
+  EditSearch.SetFocus;
+end;
+
+procedure TAgentChatForm.EditSearchChange(Sender: TObject);
+begin
+  if not FInitialized then
+    Exit;
+  FSessionQuery := Trim(LowerCase(EditSearch.Text));
+  RebuildVisibleSessions;
+  Invalidate;
+end;
+
+procedure TAgentChatForm.EditSearchEnter(Sender: TObject);
+begin
+  FSearchFocused := True;
+  Invalidate;
+end;
+
+procedure TAgentChatForm.EditSearchExit(Sender: TObject);
+begin
+  FSearchFocused := False;
+  Invalidate;
+end;
+
+procedure TAgentChatForm.EditSearchKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key = VK_ESCAPE then
+  begin
+    if EditSearch.Text <> '' then
+    begin
+      EditSearch.Text := '';
+      Key := 0;
+    end
+    else
+    begin
+      MemoInput.SetFocus;
+      Key := 0;
+    end;
+  end;
+end;
+
 procedure TAgentChatForm.MemoInputKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
 begin
   if Key = VK_RETURN then
   begin
-    if (not (ssShift in Shift)) and (not (ssCtrl in Shift)) then
+    if not (ssShift in Shift) then
     begin
       Key := 0;
       DoSend;
@@ -591,10 +970,38 @@ begin
 end;
 
 procedure TAgentChatForm.TimerAnimTimer(Sender: TObject);
+var
+  MaxS, Diff: Integer;
 begin
   Inc(FAnimTick);
-  if FStreaming then
+  if FScrollAnimating then
+  begin
+    MaxS := FContentH - FViewH;
+    if MaxS < 0 then
+      MaxS := 0;
+    if FScrollTarget < 0 then
+      FScrollTarget := 0;
+    if FScrollTarget > MaxS then
+      FScrollTarget := MaxS;
+    Diff := FScrollTarget - FScrollY;
+    if Abs(Diff) <= 1 then
+    begin
+      FScrollY := FScrollTarget;
+      FScrollAnimating := False;
+    end
+    else
+    begin
+      FScrollY := FScrollY + Trunc(Diff * 0.32);
+      if FScrollY = FScrollTarget then
+        FScrollAnimating := False;
+    end;
+    ClampScroll;
     Invalidate;
+  end
+  else if FStreaming then
+    Invalidate;
+  if (not FStreaming) and (not FScrollAnimating) then
+    TimerAnim.Enabled := False;
 end;
 
 procedure TAgentChatForm.TimerToastTimer(Sender: TObject);
@@ -626,6 +1033,13 @@ begin
   LblPlaceholder.Font.Height := FontPx(10.5);
   LblPlaceholder.Color := FPal.Card;
   LblPlaceholder.Font.Color := FPal.TextFaint;
+  EditSearch.Font.Name := UiFontName;
+  EditSearch.Font.Height := FontPx(9.5);
+  EditSearch.Font.Color := FPal.Text;
+  EditSearch.Color := FPal.Card;
+  LblSearchHint.Color := FPal.Card;
+  LblSearchHint.Font.Color := FPal.TextFaint;
+  Invalidate;
 end;
 
 procedure TAgentChatForm.SwitchTheme(AKind: TThemeKind);
@@ -649,7 +1063,7 @@ begin
 end;
 
 { --------------------------------------------------------------------------- }
-{ Toast                                                                       }
+{ Toast / placeholder                                                         }
 { --------------------------------------------------------------------------- }
 
 procedure TAgentChatForm.ShowToast(const AText: string);
@@ -660,10 +1074,6 @@ begin
   Invalidate;
 end;
 
-{ --------------------------------------------------------------------------- }
-{ Placeholder                                                                 }
-{ --------------------------------------------------------------------------- }
-
 procedure TAgentChatForm.UpdatePlaceholder;
 begin
   LblPlaceholder.Visible := (MemoInput.Text = '') and (not FMemoFocused);
@@ -672,15 +1082,135 @@ begin
     LblPlaceholder.Color := FPal.Card;
     LblPlaceholder.Font.Color := FPal.TextFaint;
   end;
+  LblSearchHint.Visible := False;
+  EditSearch.TextHint := '搜索会话…';
 end;
 
 { --------------------------------------------------------------------------- }
-{ Layout: composer + chat                                                     }
+{ Layout: columns, chrome, composer, chat                                     }
 { --------------------------------------------------------------------------- }
+
+function TAgentChatForm.ChatColumnLeft: Integer;
+var
+  W, ViewW, ColW: Integer;
+begin
+  W := ClientWidth;
+  ViewW := W - SIDEBAR_W - SCROLLBAR_W;
+  ColW := Min(CHAT_MAX_W, Max(320, ViewW - 56));
+  Result := SIDEBAR_W + (ViewW - ColW) div 2;
+  if Result < SIDEBAR_W + 20 then
+    Result := SIDEBAR_W + 20;
+end;
+
+function TAgentChatForm.ChatColumnRight: Integer;
+var
+  W, ViewW, ColW, L: Integer;
+begin
+  W := ClientWidth;
+  ViewW := W - SIDEBAR_W - SCROLLBAR_W;
+  ColW := Min(CHAT_MAX_W, Max(320, ViewW - 56));
+  L := ChatColumnLeft;
+  Result := L + ColW;
+  if Result > W - SCROLLBAR_W - 12 then
+    Result := W - SCROLLBAR_W - 12;
+end;
+
+function TAgentChatForm.ChatColumnW: Integer;
+begin
+  Result := ChatColumnRight - ChatColumnLeft;
+  if Result < 200 then
+    Result := 200;
+end;
+
+procedure TAgentChatForm.UpdateChromeLayout;
+var
+  W, H, SearchX, SearchY, SearchW: Integer;
+begin
+  W := ClientWidth;
+  H := ClientHeight;
+  if (W <= 0) or (H <= 0) then
+    Exit;
+  SearchX := 16;
+  SearchY := 126;
+  SearchW := SIDEBAR_W - 32;
+  FSearchRect := Rct(SearchX, SearchY, SearchX + SearchW, SearchY + 34);
+  EditSearch.SetBounds(SearchX + 30, SearchY + 6, SearchW - 40, 24);
+  LblSearchHint.SetBounds(SearchX + 31, SearchY + 8, SearchW - 42, 20);
+  // chat column edges are computed dynamically; nothing else is a child control
+  FModelCenterRect := Rct(12, H - 148, SIDEBAR_W - 12, H - 74);
+end;
+
+procedure TAgentChatForm.LayoutAttachmentItems(AWidth: Integer);
+var
+  I, X, Y, RowH, ItemW, ItemH, Kind, Idx: Integer;
+  N: Integer;
+
+  procedure AddItem(AKind, AIndex, AX, AY, AW, AH: Integer);
+  begin
+    SetLength(FAttachLayout, N + 1);
+    FAttachLayout[N].Kind := AKind;
+    FAttachLayout[N].Index := AIndex;
+    FAttachLayout[N].R := Rct(AX, AY, AX + AW, AY + AH);
+    Inc(N);
+  end;
+
+begin
+  SetLength(FAttachLayout, 0);
+  N := 0;
+  FAttachAreaH := 0;
+  if AWidth < 80 then
+    AWidth := 80;
+  X := 0;
+  Y := 0;
+  RowH := 0;
+  for Kind := 0 to 1 do
+  begin
+    if Kind = 0 then
+    begin
+      ItemW := 64;
+      ItemH := 64;
+      for I := 0 to FImages.Count - 1 do
+      begin
+        if (X > 0) and (X + ItemW > AWidth) then
+        begin
+          X := 0;
+          Inc(Y, RowH + 8);
+          RowH := 0;
+        end;
+        AddItem(0, I, X, Y, ItemW, ItemH);
+        Inc(X, ItemW + 8);
+        if ItemH > RowH then
+          RowH := ItemH;
+      end;
+    end
+    else
+    begin
+      ItemW := Min(FILE_CARD_W, AWidth);
+      ItemH := FILE_CARD_H;
+      for I := 0 to FFiles.Count - 1 do
+      begin
+        if (X > 0) and (X + ItemW > AWidth) then
+        begin
+          X := 0;
+          Inc(Y, RowH + 8);
+          RowH := 0;
+        end;
+        AddItem(1, I, X, Y, ItemW, ItemH);
+        Inc(X, ItemW + FILE_CARD_GAP);
+        if ItemH > RowH then
+          RowH := ItemH;
+      end;
+    end;
+  end;
+  if RowH > 0 then
+    FAttachAreaH := Y + RowH
+  else
+    FAttachAreaH := 0;
+end;
 
 function TAgentChatForm.ComposerTextWidth: Integer;
 begin
-  Result := Max(200, ClientWidth - (SIDEBAR_W + 22) * 2 - 34);
+  Result := Max(220, ChatColumnW - 40);
 end;
 
 function TAgentChatForm.MemoVisualLines: Integer;
@@ -694,39 +1224,45 @@ begin
   N := WrapMessageText(MemoInput.Text, ComposerTextWidth - 8, 10.5, False, Rows, Ws);
   if N < 1 then
     N := 1;
-  if N > 6 then
-    N := 6;
+  if N > 8 then
+    N := 8;
   Result := N;
 end;
 
 procedure TAgentChatForm.UpdateComposerLayout;
 var
-  W, H, CardH, AttachRowH, MemoH, MemoTop, MemoLeft, MemoW: Integer;
+  W, H, CW, CL, CardH, MemoH, MemoTop, BtnTop: Integer;
+  InnerW: Integer;
 begin
   W := ClientWidth;
   H := ClientHeight;
   if (W <= 0) or (H <= 0) then
     Exit;
+  UpdateChromeLayout;
   FInputLines := MemoVisualLines;
-  AttachRowH := 0;
-  if FAttachments.Count > 0 then
-    AttachRowH := 80;
-  MemoH := FInputLines * MEMO_LINE_H + 10;
-  CardH := 10 + AttachRowH + MemoH + 50 + 8;
-  FComposerTop := H - 14 - CardH;
-  FComposerCard := Rct(SIDEBAR_W + 22, FComposerTop, W - 22, FComposerTop + CardH);
-  FAttachRowRect := Rct(FComposerCard.Left + 16, FComposerCard.Top + 8,
-    FComposerCard.Right - 16, FComposerCard.Top + 8 + AttachRowH);
-  MemoLeft := FComposerCard.Left + 16;
-  MemoW := FComposerCard.Right - 16 - MemoLeft;
-  MemoTop := FComposerCard.Top + 10 + AttachRowH;
-  FMemoRect := Rct(MemoLeft, MemoTop, MemoLeft + MemoW, MemoTop + MemoH);
-  MemoInput.SetBounds(MemoLeft, MemoTop, MemoW, MemoH);
-  LblPlaceholder.SetBounds(MemoLeft + 2, MemoTop + 2, MemoW - 4, 22);
-  FBtnRowTop := MemoTop + MemoH + 4;
-  FSendBtnRect := Rct(FComposerCard.Right - 16 - 40, FBtnRowTop, FComposerCard.Right - 16, FBtnRowTop + 40);
-  FAttachBtnRect := Rct(FComposerCard.Left + 16, FBtnRowTop + 4, FComposerCard.Left + 16 + 96, FBtnRowTop + 36);
+  CL := ChatColumnLeft;
+  CW := ChatColumnRight - CL;
+  if CW > 900 then
+  begin
+    CL := CL + (CW - 900) div 2;
+    CW := 900;
+  end;
+  InnerW := CW - 36;
+  LayoutAttachmentItems(InnerW);
+  MemoH := FInputLines * MEMO_LINE_H + 8;
+  CardH := 10 + FAttachAreaH + IfInt(FAttachAreaH > 0, 10, 0) + MemoH + 48 + 8;
+  FComposerTop := H - 16 - CardH;
+  FComposerCard := Rct(CL, FComposerTop, CL + CW, FComposerTop + CardH);
   FComposerH := H - FComposerTop + 2;
+  MemoTop := FComposerCard.Top + 10 + FAttachAreaH + IfInt(FAttachAreaH > 0, 10, 0);
+  FMemoRect := Rct(FComposerCard.Left + 18, MemoTop, FComposerCard.Right - 18, MemoTop + MemoH);
+  MemoInput.SetBounds(FMemoRect.Left, FMemoRect.Top, FMemoRect.Right - FMemoRect.Left, MemoH);
+  LblPlaceholder.SetBounds(FMemoRect.Left + 2, FMemoRect.Top + 2, FMemoRect.Right - FMemoRect.Left - 4, 22);
+  BtnTop := MemoTop + MemoH + 4;
+  FAttachFileBtnRect := Rct(FComposerCard.Left + 16, BtnTop + 3, FComposerCard.Left + 16 + 116, BtnTop + 35);
+  FAttachImageBtnRect := Rct(FAttachFileBtnRect.Right + 8, BtnTop + 3, FAttachFileBtnRect.Right + 8 + 78, BtnTop + 35);
+  FSendBtnRect := Rct(FComposerCard.Right - 16 - 38, BtnTop + 1, FComposerCard.Right - 16, BtnTop + 39);
+  FNeedChatLayout := True;
 end;
 
 procedure TAgentChatForm.ClampScroll;
@@ -740,40 +1276,188 @@ begin
     FScrollY := MaxS;
   if FScrollY < 0 then
     FScrollY := 0;
+  if FScrollTarget > MaxS then
+    FScrollTarget := MaxS;
+  if FScrollTarget < 0 then
+    FScrollTarget := 0;
+end;
+
+procedure TAgentChatForm.AnimateScrollTo(ATarget: Integer; ASnap: Boolean);
+var
+  MaxS: Integer;
+begin
+  MaxS := FContentH - FViewH;
+  if MaxS < 0 then
+    MaxS := 0;
+  if ATarget < 0 then
+    ATarget := 0;
+  if ATarget > MaxS then
+    ATarget := MaxS;
+  FScrollTarget := ATarget;
+  if ASnap then
+  begin
+    FScrollY := ATarget;
+    FScrollAnimating := False;
+    Invalidate;
+  end
+  else if FScrollY <> ATarget then
+  begin
+    FScrollAnimating := True;
+    TimerAnim.Enabled := True;
+  end;
+end;
+
+procedure TAgentChatForm.ScrollChatBy(ADelta: Integer);
+var
+  Base, MaxS: Integer;
+begin
+  MaxS := FContentH - FViewH;
+  if MaxS <= 0 then
+    Exit;
+  if FScrollAnimating then
+    Base := FScrollTarget
+  else
+    Base := FScrollY;
+  Base := Base + ADelta;
+  if Base < 0 then
+    Base := 0;
+  if Base > MaxS then
+    Base := MaxS;
+  FStickBottom := Base >= MaxS - 4;
+  if FStickBottom then
+  begin
+    FUnseenAway := False;
+    AnimateScrollTo(MaxS);
+  end
+  else
+    AnimateScrollTo(Base);
+end;
+
+procedure TAgentChatForm.RebuildVisibleSessions;
+var
+  I, J, N: Integer;
+  S: TChatSession;
+  Q, Hay: string;
+  Match: Boolean;
+begin
+  SetLength(FVisible, 0);
+  N := 0;
+  Q := LowerCase(Trim(FSessionQuery));
+  for I := 0 to FSessions.Count - 1 do
+  begin
+    S := TChatSession(FSessions[I]);
+    if Q = '' then
+      Match := True
+    else
+    begin
+      Hay := LowerCase(S.Title);
+      Match := Pos(Q, Hay) > 0;
+      if not Match then
+      begin
+        for J := 0 to S.MessageCount - 1 do
+        begin
+          Hay := LowerCase(S.Messages[J].Text);
+          if Pos(Q, Hay) > 0 then
+          begin
+            Match := True;
+            Break;
+          end;
+        end;
+      end;
+    end;
+    if Match then
+    begin
+      SetLength(FVisible, N + 1);
+      FVisible[N] := I;
+      Inc(N);
+    end;
+  end;
+  if FSessionScroll > 0 then
+    FSessionScroll := 0;
+end;
+
+function TAgentChatForm.SessionPreview(S: TChatSession): string;
+var
+  I: Integer;
+  M: TChatMessage;
+begin
+  Result := '';
+  if S = nil then
+    Exit;
+  for I := S.MessageCount - 1 downto 0 do
+  begin
+    M := S.Messages[I];
+    if M.FileCount > 0 then
+    begin
+      Result := '文件：' + M.Files[0].Name;
+      Exit;
+    end;
+    if Trim(M.Text) <> '' then
+    begin
+      Result := CollapseWhitespace(M.Text);
+      Exit;
+    end;
+    if M.ImageCount > 0 then
+    begin
+      Result := '图片对话';
+      Exit;
+    end;
+  end;
+  Result := IntToStr(S.MessageCount) + ' 条消息';
 end;
 
 procedure TAgentChatForm.BuildChatLayout;
 var
-  I, K, ViewLeft, ViewRight, ViewW, ViewBottom, Y: Integer;
+  I, K, ColL, ColR, ColW, Y, MaxS, ViewBottom: Integer;
   Msg: TChatMessage;
   ML: TMsgLayout;
 begin
-  ViewLeft := SIDEBAR_W;
-  ViewRight := ClientWidth - SCROLLBAR_W;
-  ViewW := ViewRight - ViewLeft;
-  ViewBottom := ClientHeight - FComposerH + 2;
+  ColL := ChatColumnLeft;
+  ColR := ChatColumnRight;
+  ColW := ColR - ColL;
+  ViewBottom := FComposerTop - 10;
   FViewH := ViewBottom - TOPBAR_H;
   if FViewH < 40 then
     FViewH := 40;
   SetLength(FMsgLayouts, 0);
-  Y := 16;
+  // message coordinates are absolute client coords, starting below the top bar
+  Y := TOPBAR_H + 20;
   if FCurrent <> nil then
   begin
     for I := 0 to FCurrent.MessageCount - 1 do
     begin
       Msg := FCurrent.Messages[I];
-      ML := LayoutMessage(Msg, I, Y, ViewLeft, ViewRight, ViewW);
+      ML := LayoutMessage(Msg, I, Y, ColL, ColR, ColW);
       K := Length(FMsgLayouts);
       SetLength(FMsgLayouts, K + 1);
       FMsgLayouts[K] := ML;
       Y := ML.Top + ML.Height + MSG_GAP;
     end;
   end;
-  FContentH := Y + 6;
+  FContentH := Y - TOPBAR_H + 12;
   if FContentH < FViewH then
     FContentH := FViewH;
+  MaxS := FContentH - FViewH;
+  if MaxS < 0 then
+    MaxS := 0;
   if FStickBottom then
-    FScrollY := FContentH - FViewH;
+  begin
+    FScrollTarget := MaxS;
+    FUnseenAway := False;
+    if FSnapScroll then
+    begin
+      FScrollY := MaxS;
+      FScrollAnimating := False;
+      FSnapScroll := False;
+    end
+    else if (FScrollY <> MaxS) or FStreaming then
+    begin
+      if FScrollY <> MaxS then
+        FScrollTarget := MaxS;
+      FScrollAnimating := True;
+      TimerAnim.Enabled := True;
+    end;
+  end;
   ClampScroll;
 end;
 
@@ -807,7 +1491,6 @@ var
   var
     K, J: Integer;
   begin
-    // trim trailing spaces of the row
     while Length(Cur) > 0 do
     begin
       J := High(Cur);
@@ -858,7 +1541,6 @@ begin
         ChW := ACanvas.TextWidth(Ch);
         if (CurW + PieceW + ChW > AMaxW) and ((CurW > 0) or (Piece <> '')) then
         begin
-          // try a word boundary break for latin text
           if (Ord(Ch[1]) < $80) and (Ch <> ' ') and (Piece <> '') then
           begin
             SP := 0;
@@ -931,7 +1613,6 @@ begin
     for I := 0 to Lines.Count - 1 do
     begin
       Line := Lines[I];
-      // drop trailing blank spacer rows
       if (Trim(Line) = '') and (I = Lines.Count - 1) then
         Continue;
       if Trim(Line) = '' then
@@ -939,7 +1620,7 @@ begin
         SetLength(ARows, Cnt + 1);
         SetLength(ARowWs, Cnt + 1);
         SetLength(ARows[Cnt], 0);
-        ARowWs[Cnt] := -1; // spacer marker
+        ARowWs[Cnt] := -1;
         Inc(Cnt);
         Continue;
       end;
@@ -1038,21 +1719,40 @@ begin
   end;
 end;
 
+procedure ImageRowMetrics(ACount, AInnerW, AItemW, AGap: Integer;
+  out ACols, ARows, ARowW: Integer);
+begin
+  if ACount <= 0 then
+  begin
+    ACols := 0;
+    ARows := 0;
+    ARowW := 0;
+    Exit;
+  end;
+  ACols := (AInnerW + AGap) div (AItemW + AGap);
+  if ACols < 1 then
+    ACols := 1;
+  if ACols > 3 then
+    ACols := 3;
+  if ACols > ACount then
+    ACols := ACount;
+  ARows := (ACount + ACols - 1) div ACols;
+  ARowW := ACols * AItemW + (ACols - 1) * AGap;
+end;
+
 function TAgentChatForm.LayoutMessage(AMsg: TChatMessage; AMsgIndex, ATop, AViewLeft, AViewRight, AViewW: Integer): TMsgLayout;
 var
-  P: TPalette;
-  I, J, K, CY, ImgCount, ImgCols, ImgRows, ImgRowW, MaxRight: Integer;
-  MaxBubbleW, InnerMaxW, InnerW, NeededW, BubbleW, BubbleH, BubbleLeft, BubbleTop, BubbleRight: Integer;
+  I, J, CY, ImgCount, ImgCols, ImgRows, ImgRowW, FileCount, FileCols, FileRows, FileRowW: Integer;
+  MaxBubbleW, InnerMaxW, InnerW, NeededW, BubbleW, BubbleH, BubbleLeft, BubbleTop, BubbleRight, BubbleH2: Integer;
   Rows: TRunRows;
   RowWs: TIntArray;
   RowN: Integer;
   Blocks: TBlockArray;
   B: TBlock;
   Runs, CodeLines: TRunArray;
-  CodeMaxW, TextW, MetaW, TW: Integer;
+  CodeMaxW, BodyTop, BodyBottom, CardH: Integer;
   Cur: TDrawItem;
   TL: TChatMessage;
-  L: Integer;
 
   procedure AddItem(const AItem: TDrawItem);
   var
@@ -1065,14 +1765,15 @@ var
 
   function NewItem(AKind, X, Y, W, H: Integer): TDrawItem;
   begin
+    Result := Default(TDrawItem);
     Result.Kind := AKind;
     Result.X := X;
     Result.Y := Y;
     Result.W := W;
     Result.H := H;
     Result.ImgIndex := -1;
-    Result.Text := '';
-    Result.Lang := '';
+    Result.FileIndex := -1;
+    Result.AuxIndex := -1;
   end;
 
   function AddRowItem(AX, AY, AW, AH: Integer; const ARuns: TRunArray): TDrawItem;
@@ -1082,7 +1783,6 @@ var
   end;
 
 begin
-  P := FPal;
   Result := Default(TMsgLayout);
   Result.Msg := AMsg;
   Result.MsgIndex := AMsgIndex;
@@ -1091,105 +1791,121 @@ begin
   Result.Height := 0;
   Result.IsError := AMsg.IsError;
   Result.Bubble := Rct(0, 0, 0, 0);
-  Result.Items := nil;
-
-  MaxRight := AViewRight - 24;
-  TW := TextWidthOf(Canvas, '国', 10.5, False);
 
   if AMsg.Role = crUser then
   begin
-    // right aligned bubble: time caption, images, text
-    MaxBubbleW := Round(AViewW * 0.62);
+    MaxBubbleW := Round(AViewW * 0.68);
     if MaxBubbleW > 640 then
       MaxBubbleW := 640;
-    if MaxBubbleW < 220 then
-      MaxBubbleW := Max(160, AViewW - 80);
-    InnerMaxW := MaxBubbleW - 2 * PADX;
+    if MaxBubbleW < 260 then
+      MaxBubbleW := Max(200, AViewW - 40);
+    InnerMaxW := Max(160, MaxBubbleW - 2 * PADX);
 
     ImgCount := AMsg.ImageCount;
-    ImgCols := ImgCount;
-    if ImgCols > 3 then
-      ImgCols := 3;
-    ImgRows := 0;
-    ImgRowW := 0;
-    if ImgCount > 0 then
+    ImageRowMetrics(ImgCount, InnerMaxW, IMG_SIZE, IMG_GAP, ImgCols, ImgRows, ImgRowW);
+    FileCount := AMsg.FileCount;
+    FileCols := 1;
+    if InnerMaxW >= FILE_CARD_W * 2 + FILE_CARD_GAP then
+      FileCols := 2;
+    if FileCount > 0 then
+      FileRows := (FileCount + FileCols - 1) div FileCols
+    else
+      FileRows := 0;
+    if FileCount > 0 then
     begin
-      ImgRows := (ImgCount + 2) div 3;
-      ImgRowW := ImgCols * IMG_SIZE + (ImgCols - 1) * IMG_GAP;
-    end;
-
-    // text rows
-    RowN := 0;
-    if AMsg.Text <> '' then
-    begin
-      Rows := nil;
-      RowWs := nil;
-      RowN := WrapMessageText(AMsg.Text, InnerMaxW, 10.5, True, Rows, RowWs);
+      FileRowW := FileCols * FILE_CARD_W + (FileCols - 1) * FILE_CARD_GAP;
+      if FileRowW > InnerMaxW then
+      begin
+        FileCols := 1;
+        FileRows := FileCount;
+        FileRowW := Min(FILE_CARD_W, InnerMaxW);
+      end;
     end
     else
-    begin
-      SetLength(Rows, 0);
-      SetLength(RowWs, 0);
-    end;
+      FileRowW := 0;
+
+    RowN := 0;
+    Rows := nil;
+    RowWs := nil;
+    if Trim(AMsg.Text) <> '' then
+      RowN := WrapMessageText(AMsg.Text, InnerMaxW, 10.5, True, Rows, RowWs);
 
     NeededW := 0;
     for I := 0 to RowN - 1 do
-    begin
       if RowWs[I] > NeededW then
         NeededW := RowWs[I];
-    end;
     if ImgRowW > NeededW then
       NeededW := ImgRowW;
+    if FileRowW > NeededW then
+      NeededW := FileRowW;
 
     BubbleW := NeededW + 2 * PADX;
-    if BubbleW < 64 then
-      BubbleW := 64;
+    if BubbleW < 76 then
+      BubbleW := 76;
     if BubbleW > MaxBubbleW then
       BubbleW := MaxBubbleW;
+    InnerW := BubbleW - 2 * PADX;
+
+    // Recalculate image columns against the final inner width.
+    ImageRowMetrics(ImgCount, InnerW, IMG_SIZE, IMG_GAP, ImgCols, ImgRows, ImgRowW);
 
     BubbleH := PADY;
     if ImgRows > 0 then
-      Inc(BubbleH, ImgRows * IMG_SIZE + (ImgRows - 1) * IMG_GAP);
-    if (ImgRows > 0) and (RowN > 0) then
-      Inc(BubbleH, 8);
-    for I := 0 to RowN - 1 do
     begin
+      Inc(BubbleH, ImgRows * IMG_SIZE + (ImgRows - 1) * IMG_GAP);
+      Inc(BubbleH, 8);
+    end;
+    if FileRows > 0 then
+    begin
+      Inc(BubbleH, FileRows * FILE_CARD_H + (FileRows - 1) * FILE_CARD_GAP);
+      Inc(BubbleH, 8);
+    end;
+    for I := 0 to RowN - 1 do
       if RowWs[I] < 0 then
         Inc(BubbleH, 8)
       else
         Inc(BubbleH, LINE_H);
-    end;
-    if RowN > 0 then
-      Inc(BubbleH, 4);
+    if RowN = 0 then
+      Dec(BubbleH, 0);
     Inc(BubbleH, PADY);
+    if (ImgRows = 0) and (FileRows = 0) and (RowN = 0) then
+      BubbleH := PADY * 2 + LINE_H;
 
-    BubbleRight := MaxRight;
+    BubbleRight := AViewRight;
     BubbleLeft := BubbleRight - BubbleW;
-    BubbleTop := ATop + 18;
-
-    // time caption (right aligned above bubble)
-    Cur := NewItem(IK_META, 0, ATop + 1, 80, 16);
-    Cur.Text := AMsg.TimeText;
-    AddItem(Cur);
-
+    BubbleTop := ATop;
     Result.Bubble := Rct(BubbleLeft, BubbleTop, BubbleRight, BubbleTop + BubbleH);
     Result.Top := ATop;
-    Result.Height := BubbleTop + BubbleH - ATop;
+    Result.Height := BubbleTop + BubbleH + 6 + 16 - ATop;
 
     CY := BubbleTop + PADY;
-    // images
     for I := 0 to ImgCount - 1 do
     begin
-      Cur := NewItem(IK_IMAGE, BubbleLeft + PADX + (I mod 3) * (IMG_SIZE + IMG_GAP),
-        CY + (I div 3) * (IMG_SIZE + IMG_GAP), IMG_SIZE, IMG_SIZE);
+      Cur := NewItem(IK_IMAGE,
+        BubbleLeft + PADX + (I mod ImgCols) * (IMG_SIZE + IMG_GAP),
+        CY + (I div ImgCols) * (IMG_SIZE + IMG_GAP), IMG_SIZE, IMG_SIZE);
       Cur.ImgIndex := I;
       AddItem(Cur);
     end;
     if ImgRows > 0 then
+    begin
       Inc(CY, ImgRows * IMG_SIZE + (ImgRows - 1) * IMG_GAP);
-    if (ImgRows > 0) and (RowN > 0) then
       Inc(CY, 8);
-    // text rows
+    end;
+    for I := 0 to FileCount - 1 do
+    begin
+      Cur := NewItem(IK_FILE,
+        BubbleLeft + PADX + (I mod FileCols) * (FILE_CARD_W + FILE_CARD_GAP),
+        CY + (I div FileCols) * (FILE_CARD_H + FILE_CARD_GAP),
+        Min(FILE_CARD_W, InnerW), FILE_CARD_H);
+      Cur.FileIndex := I;
+      AddItem(Cur);
+    end;
+    if FileRows > 0 then
+    begin
+      Inc(CY, FileRows * FILE_CARD_H + (FileRows - 1) * FILE_CARD_GAP);
+      Inc(CY, 8);
+    end;
     for I := 0 to RowN - 1 do
     begin
       if RowWs[I] < 0 then
@@ -1201,155 +1917,89 @@ begin
         Inc(CY, LINE_H);
       end;
     end;
+    Cur := NewItem(IK_META, BubbleLeft, BubbleTop + BubbleH + 6, BubbleW, 16);
+    Cur.Text := AMsg.TimeText;
+    AddItem(Cur);
     Exit;
   end;
 
-  // ----- assistant / error message -----------------------------------------
-  BubbleLeft := AViewLeft + 24 + 30 + 12;
-  MaxBubbleW := MaxRight - BubbleLeft;
+  // ----- assistant / error --------------------------------------------------
+  BubbleLeft := AViewLeft + 40;
+  MaxBubbleW := AViewRight - BubbleLeft;
   if MaxBubbleW > 760 then
     MaxBubbleW := 760;
-  if MaxBubbleW < 200 then
-    MaxBubbleW := 200;
-  InnerMaxW := MaxBubbleW - 2 * PADX;
+  if MaxBubbleW < 220 then
+    MaxBubbleW := Max(180, AViewRight - BubbleLeft);
+  InnerMaxW := MaxBubbleW;
 
-  // thinking placeholder
   TL := FStreamMsg;
   if FStreaming and (TL <> nil) and (TL = AMsg) and (Trim(AMsg.Text) = '') then
   begin
-    Result.Bubble := Rct(BubbleLeft, ATop, BubbleLeft + 132, ATop + 42);
+    Result.Bubble := Rct(BubbleLeft, ATop + 28, BubbleLeft + 200, ATop + 56);
     Result.Top := ATop;
-    Result.Height := 42;
-    Cur := NewItem(IK_THINK, BubbleLeft + 16, ATop + 10, 100, 22);
+    Result.Height := 64;
+    Cur := NewItem(IK_THINK, BubbleLeft, ATop + 32, 180, 22);
     AddItem(Cur);
     Exit;
   end;
 
   if AMsg.IsError then
   begin
-    // plain text in error bubble
     Rows := nil;
     RowWs := nil;
     if AMsg.Text <> '' then
-      RowN := WrapMessageText(AMsg.Text, InnerMaxW, 10.5, False, Rows, RowWs)
+      RowN := WrapMessageText(AMsg.Text, InnerMaxW - 32, 10.5, False, Rows, RowWs)
     else
       RowN := 0;
-    NeededW := 0;
+    CardH := 12 + 26 + 6 + 10;
     for I := 0 to RowN - 1 do
-      if RowWs[I] > NeededW then
-        NeededW := RowWs[I];
-    BubbleW := NeededW + 2 * PADX + 22;
-    if BubbleW < 160 then
-      BubbleW := 160;
-    if BubbleW > MaxBubbleW then
-      BubbleW := MaxBubbleW;
-    BubbleH := 2 * PADY;
-    for I := 0 to RowN - 1 do
-      if RowWs[I] >= 0 then
-        Inc(BubbleH, LINE_H)
+      if RowWs[I] < 0 then
+        Inc(CardH, 8)
       else
-        Inc(BubbleH, 8);
-    Result.Bubble := Rct(BubbleLeft, ATop, BubbleLeft + BubbleW, ATop + BubbleH);
+        Inc(CardH, LINE_H);
+    Inc(CardH, 10 + 32 + 12);
+    Result.Bubble := Rct(BubbleLeft, ATop + 28, BubbleLeft + MaxBubbleW, ATop + 28 + CardH);
     Result.Top := ATop;
-    // icon
-    Cur := NewItem(IK_META, BubbleLeft + 12, ATop + PADY + 3, 18, 18);
-    Cur.Text := '!';
+    Cur := NewItem(IK_ERR_TITLE, BubbleLeft + 16, ATop + 28 + 12, MaxBubbleW - 32, 26);
+    Cur.Text := '回答未完成';
     AddItem(Cur);
-    CY := ATop + PADY;
+    CY := ATop + 28 + 12 + 26 + 6;
     for I := 0 to RowN - 1 do
     begin
       if RowWs[I] < 0 then
         Inc(CY, 8)
       else
       begin
-        Cur := AddRowItem(BubbleLeft + PADX + 22, CY, RowWs[I], LINE_H, Rows[I]);
+        Cur := AddRowItem(BubbleLeft + 16, CY, RowWs[I], LINE_H, Rows[I]);
         AddItem(Cur);
         Inc(CY, LINE_H);
       end;
     end;
-    // meta line
-    Cur := NewItem(IK_META, BubbleLeft + 2, ATop + BubbleH + 6, 260, 16);
-    Cur.Text := '请求未完成 · ' + AMsg.TimeText;
+    Cur := NewItem(IK_RETRY, BubbleLeft + 16, CY + 10, 86, 32);
+    Cur.Text := '重试';
     AddItem(Cur);
-    Result.Height := BubbleH + 6 + 18;
+    Result.Height := 28 + CardH + 10;
     Exit;
   end;
 
-  // normal assistant answer: markdown blocks
+  // normal assistant answer rendered flat on the canvas
   Blocks := ParseMarkdown(AMsg.Text);
-  NeededW := 0;
-  for I := 0 to High(Blocks) do
-  begin
-    B := Blocks[I];
-    case B.Kind of
-      bkCode:
-      begin
-        WrapCode(B.Text, InnerMaxW - 28, CodeLines, CodeMaxW);
-        L := CodeMaxW + 24;
-        if L > InnerMaxW then
-          L := InnerMaxW;
-        if L > NeededW then
-          NeededW := L;
-      end;
-      bkHeading:
-      begin
-        Runs := ParseInlineRuns(B.Text);
-        for J := 0 to High(Runs) do
-          Runs[J].Bold := True;
-        RowN := WrapRuns(Canvas, Runs, InnerMaxW, 10.5, Rows, RowWs);
-        for J := 0 to RowN - 1 do
-          if RowWs[J] > NeededW then
-            NeededW := RowWs[J];
-      end;
-      bkBullet:
-      begin
-        Runs := ParseInlineRuns(B.Text);
-        SetLength(Runs, Length(Runs) + 1);
-        for J := High(Runs) downto 1 do
-          Runs[J] := Runs[J - 1];
-        Runs[0].Text := '• ';
-        Runs[0].Bold := True;
-        Runs[0].Code := False;
-        RowN := WrapRuns(Canvas, Runs, InnerMaxW, 10.5, Rows, RowWs);
-        for J := 0 to RowN - 1 do
-          if RowWs[J] > NeededW then
-            NeededW := RowWs[J];
-      end;
-    else
-      begin
-        Runs := ParseInlineRuns(B.Text);
-        RowN := WrapRuns(Canvas, Runs, InnerMaxW, 10.5, Rows, RowWs);
-        for J := 0 to RowN - 1 do
-          if RowWs[J] > NeededW then
-            NeededW := RowWs[J];
-      end;
-    end;
-  end;
-
-  BubbleW := NeededW + 2 * PADX;
-  if BubbleW < 140 then
-    BubbleW := 140;
-  if BubbleW > MaxBubbleW then
-    BubbleW := MaxBubbleW;
-  InnerW := BubbleW - 2 * PADX;
-
-  // second pass with the final inner width
-  CY := ATop + PADY;
+  BodyTop := ATop + 28;
+  CY := BodyTop;
   for I := 0 to High(Blocks) do
   begin
     B := Blocks[I];
     if I > 0 then
-      Inc(CY, 6);
+      Inc(CY, 10);
     case B.Kind of
       bkCode:
       begin
-        WrapCode(B.Text, InnerW - 28, CodeLines, CodeMaxW);
-        Cur := NewItem(IK_CODE, BubbleLeft + PADX, CY, InnerW, 0);
+        WrapCode(B.Text, MaxBubbleW - 32, CodeLines, CodeMaxW);
+        Cur := NewItem(IK_CODE, BubbleLeft, CY, MaxBubbleW, 32 + 8 + Length(CodeLines) * CODE_LINE_H + 12);
         Cur.Runs := CodeLines;
         Cur.Lang := B.Lang;
-        Cur.H := 10 + (Length(CodeLines) * CODE_LINE_H) + 10;
-        if B.Lang <> '' then
-          Inc(Cur.H, 18);
+        Cur.Text := B.Text;
+        Cur.AuxIndex := AMsgIndex * 1000 + I;
         AddItem(Cur);
         Inc(CY, Cur.H);
       end;
@@ -1358,16 +2008,16 @@ begin
         Runs := ParseInlineRuns(B.Text);
         for J := 0 to High(Runs) do
           Runs[J].Bold := True;
-        RowN := WrapRuns(Canvas, Runs, InnerW, 11, Rows, RowWs);
+        RowN := WrapRuns(Canvas, Runs, MaxBubbleW, 11.5, Rows, RowWs);
         for J := 0 to RowN - 1 do
         begin
           if RowWs[J] < 0 then
             Inc(CY, 8)
           else
           begin
-            Cur := AddRowItem(BubbleLeft + PADX, CY, RowWs[J], 24, Rows[J]);
+            Cur := AddRowItem(BubbleLeft, CY, RowWs[J], 27, Rows[J]);
             AddItem(Cur);
-            Inc(CY, 24);
+            Inc(CY, 27);
           end;
         end;
       end;
@@ -1377,17 +2027,17 @@ begin
         SetLength(Runs, Length(Runs) + 1);
         for J := High(Runs) downto 1 do
           Runs[J] := Runs[J - 1];
-        Runs[0].Text := '• ';
-        Runs[0].Bold := True;
+        Runs[0].Text := '•  ';
+        Runs[0].Bold := False;
         Runs[0].Code := False;
-        RowN := WrapRuns(Canvas, Runs, InnerW, 10.5, Rows, RowWs);
+        RowN := WrapRuns(Canvas, Runs, MaxBubbleW, 10.5, Rows, RowWs);
         for J := 0 to RowN - 1 do
         begin
           if RowWs[J] < 0 then
             Inc(CY, 8)
           else
           begin
-            Cur := AddRowItem(BubbleLeft + PADX, CY, RowWs[J], LINE_H, Rows[J]);
+            Cur := AddRowItem(BubbleLeft, CY, RowWs[J], LINE_H, Rows[J]);
             AddItem(Cur);
             Inc(CY, LINE_H);
           end;
@@ -1396,14 +2046,14 @@ begin
     else
       begin
         Runs := ParseInlineRuns(B.Text);
-        RowN := WrapRuns(Canvas, Runs, InnerW, 10.5, Rows, RowWs);
+        RowN := WrapRuns(Canvas, Runs, MaxBubbleW, 10.5, Rows, RowWs);
         for J := 0 to RowN - 1 do
         begin
           if RowWs[J] < 0 then
             Inc(CY, 8)
           else
           begin
-            Cur := AddRowItem(BubbleLeft + PADX, CY, RowWs[J], LINE_H, Rows[J]);
+            Cur := AddRowItem(BubbleLeft, CY, RowWs[J], LINE_H, Rows[J]);
             AddItem(Cur);
             Inc(CY, LINE_H);
           end;
@@ -1411,24 +2061,14 @@ begin
       end;
     end;
   end;
-  Inc(CY, PADY);
-  BubbleH := CY - ATop;
-  if BubbleH < 40 then
-    BubbleH := 40;
-  Result.Bubble := Rct(BubbleLeft, ATop, BubbleLeft + BubbleW, ATop + BubbleH);
+  BodyBottom := CY;
+  if BodyBottom <= BodyTop then
+    BodyBottom := BodyTop + LINE_H;
+  BubbleH2 := BodyBottom - BodyTop;
+  Result.Bubble := Rct(BubbleLeft, BodyTop, BubbleLeft + MaxBubbleW, BodyTop + BubbleH2);
   Result.Top := ATop;
-
-  // meta line under the bubble
-  if AMsg.Model <> '' then
-    Cur := NewItem(IK_META, BubbleLeft + 2, ATop + BubbleH + 6, 360, 16)
-  else
-    Cur := NewItem(IK_META, BubbleLeft + 2, ATop + BubbleH + 6, 120, 16);
-  if AMsg.Model <> '' then
-    Cur.Text := AMsg.Model + '  ·  ' + AMsg.TimeText
-  else
-    Cur.Text := AMsg.TimeText;
-  AddItem(Cur);
-  Result.Height := BubbleH + 6 + 18;
+  // body + action row (copy / regenerate)
+  Result.Height := 28 + BubbleH2 + 6 + 24;
 end;
 
 { --------------------------------------------------------------------------- }
@@ -1441,13 +2081,15 @@ begin
   SetLength(FHitList, 0);
 end;
 
-procedure TAgentChatForm.AddHit(AKind: THitKind; const AR: TRect; AIndex: Integer);
+procedure TAgentChatForm.AddHit(AKind: THitKind; const AR: TRect; AIndex: Integer;
+  const AText: string);
 begin
   if FHitCount >= Length(FHitList) then
-    SetLength(FHitList, FHitCount + 24);
+    SetLength(FHitList, FHitCount + 32);
   FHitList[FHitCount].Kind := AKind;
   FHitList[FHitCount].R := AR;
   FHitList[FHitCount].Index := AIndex;
+  FHitList[FHitCount].Text := AText;
   Inc(FHitCount);
 end;
 
@@ -1467,7 +2109,7 @@ begin
 end;
 
 { --------------------------------------------------------------------------- }
-{ Window events                                                               }
+{ Window input events                                                         }
 { --------------------------------------------------------------------------- }
 
 procedure TAgentChatForm.FormPaintEvt(Sender: TObject);
@@ -1479,6 +2121,8 @@ procedure TAgentChatForm.FormResizeEvt(Sender: TObject);
 begin
   if not FInitialized then
     Exit;
+  if FModelMenuOpen then
+    FModelMenuOpen := False;
   UpdateComposerLayout;
   FNeedChatLayout := True;
   Invalidate;
@@ -1491,10 +2135,13 @@ begin
   if Button = mbLeft then
     Exit;
   FLastClickY := Y;
+  if FDragScroll then
+    Exit;
   if (FContentH > FViewH) and InRect(X, Y, FThumbRect) then
   begin
     FDragScroll := True;
     FDragOffset := Y - FThumbRect.Top;
+    FScrollAnimating := False;
     Exit;
   end;
   K := HitAt(X, Y);
@@ -1503,31 +2150,40 @@ begin
     if FModelMenuOpen and (FHitList[K].Kind <> hkModelItem) and (FHitList[K].Kind <> hkModelChip) then
       FModelMenuOpen := False;
     HandleHit(FHitList[K]);
-  end
-  else if FModelMenuOpen then
+    Exit;
+  end;
+  if FModelMenuOpen then
   begin
     FModelMenuOpen := False;
     Invalidate;
   end;
+  MemoInput.SetFocus;
 end;
 
 procedure TAgentChatForm.FormMouseMoveEvt(Sender: TObject; Shift: TShiftState; X, Y: Integer);
 var
   K, I, OldMsg: Integer;
-  NK: THitKind;
+  NK, NE: THitKind;
   NI: Integer;
   CursorNew: TCursor;
-  TrackTop, TrackH, ThumbH: Integer;
+  TrackTop, TrackH, ThumbH, MaxS: Integer;
+  ViewBottom: Integer;
 begin
   if FDragScroll and (FContentH > FViewH) then
   begin
-    TrackTop := TOPBAR_H + 6;
-    TrackH := (ClientHeight - FComposerH + 2) - TOPBAR_H - 12;
+    ViewBottom := FComposerTop - 10;
+    TrackTop := TOPBAR_H + 8;
+    TrackH := ViewBottom - TOPBAR_H - 16;
     ThumbH := Max(40, Round(TrackH * FViewH / FContentH));
+    MaxS := FContentH - FViewH;
     if TrackH - ThumbH > 0 then
-      FScrollY := Round((Y - FDragOffset - TrackTop) * (FContentH - FViewH) / (TrackH - ThumbH));
+      FScrollY := Round((Y - FDragOffset - TrackTop) * MaxS / (TrackH - ThumbH));
     ClampScroll;
-    FStickBottom := FScrollY >= FContentH - FViewH - 2;
+    FScrollY := EnsureRange(FScrollY, 0, MaxS);
+    FScrollTarget := FScrollY;
+    FScrollAnimating := False;
+    FStickBottom := FScrollY >= MaxS - 3;
+    FUnseenAway := FUnseenAway and (not FStickBottom);
     Invalidate;
     Exit;
   end;
@@ -1537,32 +2193,34 @@ begin
   K := HitAt(X, Y);
   if K >= 0 then
   begin
-    case FHitList[K].Kind of
+    NE := FHitList[K].Kind;
+    NI := FHitList[K].Index;
+    case NE of
       hkNewChat, hkTheme, hkSettings, hkModelChip, hkModelItem, hkSend, hkStop,
-      hkAttach, hkRemoveAttach, hkSuggestion, hkCopyAnswer:
-      begin
-        NK := FHitList[K].Kind;
-        NI := FHitList[K].Index;
-      end;
+      hkAttachFile, hkAttachImage, hkRemoveImage, hkRemoveFile, hkSuggestion,
+      hkScrollBottom, hkCopyAnswer, hkCopyCode, hkModelCenter, hkAgentChip,
+      hkRetry, hkRegenerate, hkRetryBoot:
+        NK := NE;
       hkSession, hkSessionDelete:
-      begin
-        NK := hkSession;
-        NI := FHitList[K].Index;
-      end;
+        begin
+          NK := hkSession;
+          NI := FHitList[K].Index;
+        end;
       hkScrollTrack:
-      begin
-        NK := hkScrollTrack;
-        NI := -1;
-      end;
+        begin
+          NK := hkScrollTrack;
+          NI := -1;
+        end;
     end;
   end;
 
   OldMsg := FHoverMsg;
   FHoverMsg := -1;
-  if (NK = hkNone) and (Y > TOPBAR_H) and (Y < ClientHeight - FComposerH + 2) then
+  if (NK = hkNone) and (Y > TOPBAR_H) and (Y < FComposerTop - 8) then
     for I := 0 to High(FMsgLayouts) do
       if (FMsgLayouts[I].Role = crAssistant) and not FMsgLayouts[I].IsError and
-        (FMsgLayouts[I].Bubble.Top - FScrollY <= Y) and (FMsgLayouts[I].Bubble.Bottom - FScrollY >= Y) then
+        (FMsgLayouts[I].Bubble.Top - FScrollY <= Y) and
+        (FMsgLayouts[I].Bubble.Bottom - FScrollY + 26 >= Y) then
       begin
         if not (FStreaming and (FMsgLayouts[I].Msg = FStreamMsg)) then
           FHoverMsg := FMsgLayouts[I].MsgIndex;
@@ -1579,7 +2237,9 @@ begin
     Invalidate;
 
   if NK in [hkNewChat, hkSession, hkSessionDelete, hkTheme, hkSettings, hkModelChip,
-    hkModelItem, hkSend, hkStop, hkAttach, hkRemoveAttach, hkSuggestion, hkCopyAnswer] then
+    hkModelItem, hkSend, hkStop, hkAttachFile, hkAttachImage, hkRemoveImage,
+    hkRemoveFile, hkSuggestion, hkScrollBottom, hkCopyAnswer, hkCopyCode,
+    hkModelCenter, hkAgentChip, hkRetry, hkRegenerate, hkRetryBoot] then
     CursorNew := crHandPoint
   else
     CursorNew := crDefault;
@@ -1608,7 +2268,7 @@ begin
   end;
   if MousePos.X < SIDEBAR_W then
   begin
-    MaxS := FSessions.Count * 64 - (ClientHeight - 156 - 126);
+    MaxS := Length(FVisible) * 64 - ((ClientHeight - 162) - 246);
     if MaxS < 0 then
       MaxS := 0;
     FSessionScroll := FSessionScroll - Steps * 64;
@@ -1622,10 +2282,7 @@ begin
   end;
   if FContentH <= FViewH then
     Exit;
-  FScrollY := FScrollY - Steps * 72;
-  ClampScroll;
-  FStickBottom := FScrollY >= FContentH - FViewH - 2;
-  Invalidate;
+  ScrollChatBy(-Steps * 96);
   Handled := True;
 end;
 
@@ -1669,21 +2326,32 @@ begin
       end;
     hkSend: DoSend;
     hkStop: DoStop;
-    hkAttach: DoAttachImages;
-    hkRemoveAttach: RemoveAttachment(H.Index);
+    hkAttachFile: DoAttachFiles;
+    hkAttachImage: DoAttachImages;
+    hkRemoveImage: RemoveImageAttachment(H.Index);
+    hkRemoveFile: RemoveFileAttachment(H.Index);
     hkSuggestion: DoSuggestion(H.Index);
+    hkScrollBottom:
+      begin
+        FStickBottom := True;
+        FUnseenAway := False;
+        AnimateScrollTo(Max(0, FContentH - FViewH));
+      end;
     hkCopyAnswer: CopyAnswer(H.Index);
+    hkCopyCode: CopyCode(H.Text);
+    hkRetry: DoRegenerateLast;
+    hkRegenerate: DoRegenerateLast;
+    hkRetryBoot:
+      if not FDemoMode then
+        StartBootstrap;
     hkScrollTrack:
       begin
         if FContentH > FViewH then
         begin
           if FLastClickY < FThumbRect.Top then
-            FScrollY := FScrollY - (FViewH - 80)
+            ScrollChatBy(-(FViewH - 80))
           else
-            FScrollY := FScrollY + (FViewH - 80);
-          ClampScroll;
-          FStickBottom := FScrollY >= FContentH - FViewH - 2;
-          Invalidate;
+            ScrollChatBy(FViewH - 80);
         end;
       end;
   end;
@@ -1704,6 +2372,7 @@ begin
   if (W <= 0) or (H <= 0) then
     Exit;
   FPal := GetThemePalette(FTheme);
+  UpdatePlaceholder;
   Canvas.Brush.Style := bsSolid;
   Canvas.Brush.Color := FPal.Bg;
   Canvas.FillRect(0, 0, W, H);
@@ -1725,15 +2394,13 @@ end;
 procedure TAgentChatForm.DrawSidebar(W, H: Integer);
 var
   P: TPalette;
-  I, ItemY, ItemH, VisTop, VisBottom, MaxScroll: Integer;
+  I, K, ActualIdx, ItemY, ItemH, VisTop, VisBottom, MaxScroll, BtnW: Integer;
   S: TChatSession;
-  R, DR: TRect;
+  R, DR, SR: TRect;
   Selected, Hov: Boolean;
-  Txt, Sub: string;
-  BtnW: Integer;
-  StateTxt: string;
+  Txt, Sub, StateTxt: string;
   DotC: TColor;
-  CX: Integer;
+  HoverStatus: Boolean;
 begin
   P := FPal;
   Canvas.Brush.Style := bsSolid;
@@ -1744,44 +2411,46 @@ begin
   Canvas.Pen.Color := P.SidebarBorder;
   Canvas.MoveTo(SIDEBAR_W - 1, 0);
   Canvas.LineTo(SIDEBAR_W - 1, H);
+  Canvas.Pen.Style := psClear;
 
   // brand block
-  FillRoundRect(Canvas, 20, 20, 40, 40, 12, P.Accent);
-  DrawTextAt(Canvas, 20 + (40 - TextWidthOf(Canvas, 'Z', 15, True)) div 2, 20 + 5, 'Z', P.AccentText, 15, True);
-  DrawTextAt(Canvas, 72, 17, 'Z-AgentChat', P.Text, 13, True);
-  DrawTextAt(Canvas, 72, 41, 'Z-AgentHub 对话工作台', P.TextSub, 8.5);
+  FillRoundRect(Canvas, 20, 20, 38, 38, 11, P.Accent);
+  DrawTextAt(Canvas, 20 + (38 - TextWidthOf(Canvas, 'Z', 14.5, True)) div 2, 24, 'Z', P.AccentText, 14.5, True);
+  FillRoundRect(Canvas, 48, 49, 10, 7, 3, P.Accent);
+  DrawTextAt(Canvas, 68, 17, 'Z-AgentChat', P.Text, 13, True);
+  DrawTextAt(Canvas, 68, 40, 'Z-AgentHub 对话工作台', P.TextSub, 8.5);
 
   // new chat button
-  FNewChatRect := Rct(16, 78, 16 + SIDEBAR_W - 32, 78 + 42);
-  if IsHover(hkNewChat, -1) then
-    FillRoundRect(Canvas, FNewChatRect.Left, FNewChatRect.Top, FNewChatRect.Right - FNewChatRect.Left,
-      FNewChatRect.Bottom - FNewChatRect.Top, 11, P.AccentHover)
-  else
-    FillRoundRect(Canvas, FNewChatRect.Left, FNewChatRect.Top, FNewChatRect.Right - FNewChatRect.Left,
-      FNewChatRect.Bottom - FNewChatRect.Top, 11, P.Accent);
-  // plus glyph drawn with two strokes
-  CX := FNewChatRect.Left + 30;
-  Canvas.Pen.Style := psSolid;
-  Canvas.Pen.Width := 2;
-  Canvas.Pen.Color := P.AccentText;
-  Canvas.MoveTo(CX - 6, FNewChatRect.Top + 21);
-  Canvas.LineTo(CX + 7, FNewChatRect.Top + 21);
-  Canvas.MoveTo(CX, FNewChatRect.Top + 15);
-  Canvas.LineTo(CX, FNewChatRect.Top + 28);
-  Canvas.Pen.Style := psClear;
-  DrawTextAt(Canvas, FNewChatRect.Left + 48, FNewChatRect.Top + 11, '新建对话', P.AccentText, 10.5, True);
+  FNewChatRect := Rct(16, 76, SIDEBAR_W - 16, 76 + 40);
+  FillRoundRect(Canvas, FNewChatRect.Left, FNewChatRect.Top, FNewChatRect.Right - FNewChatRect.Left, 40, 10,
+    PickColor(IsHover(hkNewChat, -1), P.AccentHover, P.Accent));
+  DrawPlusGlyph(Canvas, FNewChatRect.Left + 22, FNewChatRect.Top + 20, 5, P.AccentText);
+  DrawTextAt(Canvas, FNewChatRect.Left + 42, FNewChatRect.Top + 10, '新建对话', P.AccentText, 10, True);
+  Sub := 'Ctrl+N';
+  DrawTextAt(Canvas, FNewChatRect.Right - 12 - TextWidthOf(Canvas, Sub, 8, False),
+    FNewChatRect.Top + 13, Sub, MixColor(P.Accent, P.AccentText, 0.55), 8);
   AddHit(hkNewChat, FNewChatRect, -1);
 
+  // search box chrome (native TEdit sits inside)
+  SR := FSearchRect;
+  FillRoundRect(Canvas, SR.Left, SR.Top, SR.Right - SR.Left, SR.Bottom - SR.Top, 9, P.Card);
+  StrokeRoundRect(Canvas, SR.Left, SR.Top, SR.Right - SR.Left, SR.Bottom - SR.Top, 9,
+    PickColor(FSearchFocused, P.Accent, P.CardBorder));
+  DrawSearchGlyph(Canvas, SR.Left + 15, SR.Top + 16, P.TextFaint);
+
   // section header
-  DrawTextAt(Canvas, 22, 138, '最近会话', P.TextFaint, 8.5, True);
-  Sub := IntToStr(FSessions.Count) + ' 个';
-  DrawTextAt(Canvas, SIDEBAR_W - 22 - TextWidthOf(Canvas, Sub, 8.5, False), 138, Sub, P.TextFaint, 8.5);
+  DrawTextAt(Canvas, 22, 172, '会话', P.TextFaint, 8.5, True);
+  if FSessionQuery <> '' then
+    Sub := IntToStr(Length(FVisible)) + ' / ' + IntToStr(FSessions.Count)
+  else
+    Sub := IntToStr(FSessions.Count) + ' 个';
+  DrawTextAt(Canvas, SIDEBAR_W - 22 - TextWidthOf(Canvas, Sub, 8.5, False), 172, Sub, P.TextFaint, 8.5);
 
   // session list
-  VisTop := 162;
-  VisBottom := H - 170;
-  ItemH := 62;
-  MaxScroll := FSessions.Count * ItemH - (VisBottom - VisTop);
+  VisTop := 194;
+  VisBottom := H - 160;
+  ItemH := 64;
+  MaxScroll := Length(FVisible) * ItemH - (VisBottom - VisTop);
   if MaxScroll < 0 then
     MaxScroll := 0;
   if FSessionScroll > MaxScroll then
@@ -1792,144 +2461,147 @@ begin
   Canvas.Clipping := True;
   Canvas.ClipRect := Rct(0, VisTop, SIDEBAR_W - 1, VisBottom);
   ItemY := VisTop - FSessionScroll;
-  for I := 0 to FSessions.Count - 1 do
+  for K := 0 to High(FVisible) do
   begin
-    S := TChatSession(FSessions[I]);
+    ActualIdx := FVisible[K];
+    if (ActualIdx < 0) or (ActualIdx >= FSessions.Count) then
+      Continue;
+    S := TChatSession(FSessions[ActualIdx]);
     R := Rct(12, ItemY, SIDEBAR_W - 12, ItemY + ItemH - 6);
     if ItemY + ItemH >= VisTop then
     begin
       Selected := S = FCurrent;
-      Hov := IsHover(hkSession, I);
+      Hov := IsHover(hkSession, ActualIdx);
       if Selected then
         FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 10, P.SelItem)
       else if Hov then
         FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 10, P.HoverItem);
       if Selected then
-      begin
         FillRoundRect(Canvas, R.Left, R.Top + 12, 3, R.Bottom - R.Top - 24, 2, P.Accent);
-      end;
-      Txt := EllipsizeToWidth(Canvas, S.Title, R.Right - R.Left - 30 - 40, 10, Selected);
-      DrawTextAt(Canvas, R.Left + 16, R.Top + 9, Txt, P.Text, 10, Selected);
-      Sub := IntToStr(S.MessageCount) + ' 条消息 · ' + ShortSessionTime(S.UpdatedAt);
-      DrawTextAt(Canvas, R.Left + 16, R.Top + 31, Sub, P.TextSub, 8.5);
-      // delete button
-      DR := Rct(R.Right - 32, R.Top + (R.Bottom - R.Top - 24) div 2, R.Right - 8, R.Top + (R.Bottom - R.Top - 24) div 2 + 24);
-      if Hov or Selected or IsHover(hkSessionDelete, I) then
+
+      Txt := EllipsizeToWidth(Canvas, S.Title, R.Right - R.Left - 30 - 44, 10, Selected);
+      DrawTextAt(Canvas, R.Left + 14, R.Top + 9, Txt, P.Text, 10, Selected);
+      Sub := ShortSessionTime(S.UpdatedAt);
+      DrawTextAt(Canvas, R.Right - 10 - TextWidthOf(Canvas, Sub, 8, False), R.Top + 11, Sub, P.TextFaint, 8);
+      Sub := EllipsizeToWidth(Canvas, SessionPreview(S), R.Right - R.Left - 32, 8.5, False);
+      DrawTextAt(Canvas, R.Left + 14, R.Top + 32, Sub, P.TextSub, 8.5);
+
+      DR := Rct(R.Right - 30, R.Top + (R.Bottom - R.Top - 22) div 2, R.Right - 8,
+        R.Top + (R.Bottom - R.Top - 22) div 2 + 22);
+      if Hov or IsHover(hkSessionDelete, ActualIdx) then
       begin
-        if IsHover(hkSessionDelete, I) then
-          FillRoundRect(Canvas, DR.Left, DR.Top, 24, 24, 8, P.Err);
-        DrawTextAt(Canvas, DR.Left + 6, DR.Top + 2, '×', PickColor(IsHover(hkSessionDelete, I), clWhite, P.TextFaint), 11, False);
-        AddHit(hkSessionDelete, DR, I);
+        if IsHover(hkSessionDelete, ActualIdx) then
+          FillRoundRect(Canvas, DR.Left, DR.Top, 22, 22, 7, P.Err)
+        else
+          FillRoundRect(Canvas, DR.Left, DR.Top, 22, 22, 7, MixColor(P.SelItem, P.Text, 0.06));
+        DrawCloseGlyph(Canvas, DR.Left + 11, DR.Top + 11, 3,
+          PickColor(IsHover(hkSessionDelete, ActualIdx), clWhite, P.TextSub));
+        AddHit(hkSessionDelete, DR, ActualIdx);
       end;
-      AddHit(hkSession, Rct(R.Left, R.Top, R.Right - (Ord(Hov or Selected) * 26), R.Bottom), I);
+      AddHit(hkSession, Rct(R.Left, R.Top, R.Right - Ord(Hov) * 26, R.Bottom), ActualIdx);
     end;
     Inc(ItemY, ItemH);
   end;
   Canvas.Clipping := False;
-  if FSessionScroll < MaxScroll then
-    DrawTextAt(Canvas, SIDEBAR_W div 2 - 10, VisBottom - 4, '⌄', P.TextFaint, 9, False);
+
   if FSessions.Count = 0 then
   begin
-    DrawTextAt(Canvas, 34, VisTop + 18, '还没有会话，点上方“新建对话”开始', P.TextFaint, 9);
+    DrawTextAt(Canvas, 24, VisTop + 14, '还没有会话', P.TextSub, 9.5, True);
+    DrawTextAt(Canvas, 24, VisTop + 36, '点击上方“新建对话”开始聊天', P.TextFaint, 8.5);
+  end
+  else if Length(FVisible) = 0 then
+  begin
+    DrawTextAt(Canvas, 24, VisTop + 14, '没有匹配的会话', P.TextSub, 9.5, True);
+    DrawTextAt(Canvas, 24, VisTop + 36, '换个关键词，或清除搜索框内容', P.TextFaint, 8.5);
   end;
 
-  // runtime / connection state
+  // runtime / connection status card, clickable to model center
   if FBootRunning and (not FDemoMode) then
   begin
     StateTxt := FBootText;
-    if Length(StateTxt) > 21 then
-      StateTxt := Copy(StateTxt, 1, 20) + '…';
+    if Length(StateTxt) > 18 then
+      StateTxt := Copy(StateTxt, 1, 17) + '…';
     DotC := P.Warn;
   end
   else
   begin
     case FConnState of
-      csOnline: begin StateTxt := '已连接 Z-AgentHub 网关'; DotC := P.Ok; end;
-      csOffline: begin StateTxt := '未连接网关'; DotC := P.Err; end;
+      csOnline: begin StateTxt := '网关已连接'; DotC := P.Ok; end;
+      csOffline: begin StateTxt := '网关未连接'; DotC := P.Err; end;
     else
       begin StateTxt := '正在检测网关…'; DotC := P.Warn; end;
     end;
   end;
-  FillCircle(Canvas, 22, H - 152, 8, DotC);
-  DrawTextAt(Canvas, 38, H - 156, StateTxt, P.Text, 9.5);
+  HoverStatus := IsHover(hkModelCenter, -1);
+  R := FModelCenterRect;
+  FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 12, P.Card);
+  StrokeRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 12,
+    PickColor(HoverStatus, P.Accent, P.CardBorder));
+  FillCircle(Canvas, R.Left + 14, R.Top + 14, 8, DotC);
+  DrawTextAt(Canvas, R.Left + 28, R.Top + 10, StateTxt, P.Text, 9.5, True);
+  Sub := '模型中心 ›';
+  DrawTextAt(Canvas, R.Right - 12 - TextWidthOf(Canvas, Sub, 8.5, False), R.Top + 11, Sub,
+    P.AccentInk, 8.5, False);
   if FBootRunning and (not FDemoMode) then
   begin
     if FBootPct >= 0 then
-      Sub := '自动准备运行环境 · ' + IntToStr(FBootPct) + '%'
+      Sub := '自动准备 · ' + IntToStr(FBootPct) + '%'
     else
       Sub := '正在自动准备运行环境…';
-    DrawTextAt(Canvas, 22, H - 134, Sub, P.TextFaint, 8.5);
-    // slim progress bar
-    FillRoundRect(Canvas, 22, H - 114, SIDEBAR_W - 44, 4, 2, MixColor(P.Sidebar, P.Text, 0.10));
+    DrawTextAt(Canvas, R.Left + 14, R.Top + 34, EllipsizeToWidth(Canvas, Sub, R.Right - R.Left - 28, 8.5, False),
+      P.TextFaint, 8.5);
+    FillRoundRect(Canvas, R.Left + 14, R.Bottom - 15, R.Right - R.Left - 28, 4, 2,
+      MixColor(P.Card, P.Text, 0.10));
     if FBootPct > 0 then
-      FillRoundRect(Canvas, 22, H - 114, Max(4, (SIDEBAR_W - 44) * FBootPct div 100), 4, 2, P.Accent);
+      FillRoundRect(Canvas, R.Left + 14, R.Bottom - 15,
+        Max(4, (R.Right - R.Left - 28) * FBootPct div 100), 4, 2, P.Accent);
   end
   else
   begin
     Sub := GatewayHost(FSettings.BaseURL);
-    if FSettings.AgentMode then
-      Sub := Sub + ' · 智能体';
-    if Length(Sub) > 30 then
-      Sub := Copy(Sub, 1, 28) + '…';
-    DrawTextAt(Canvas, 22, H - 134, Sub, P.TextFaint, 8.5);
+    if FLocalCount > 0 then
+      Sub := Sub + ' · ' + IntToStr(FLocalCount) + ' 个本地模型'
+    else
+      Sub := Sub + ' · 可下载本地模型';
+    DrawTextAt(Canvas, R.Left + 14, R.Top + 34, EllipsizeToWidth(Canvas, Sub, R.Right - R.Left - 28, 8.5, False),
+      P.TextSub, 8.5);
   end;
+  AddHit(hkModelCenter, R, -1);
 
-  // model center button
-  FModelCenterRect := Rct(16, H - 104, SIDEBAR_W - 16, H - 62);
-  if IsHover(hkModelCenter, -1) then
-    FillRoundRect(Canvas, FModelCenterRect.Left, FModelCenterRect.Top,
-      FModelCenterRect.Right - FModelCenterRect.Left, 42, 10, P.AccentSoft)
-  else
-    FillRoundRect(Canvas, FModelCenterRect.Left, FModelCenterRect.Top,
-      FModelCenterRect.Right - FModelCenterRect.Left, 42, 10, P.Card);
-  StrokeRoundRect(Canvas, FModelCenterRect.Left, FModelCenterRect.Top,
-    FModelCenterRect.Right - FModelCenterRect.Left, 42, 10,
-    PickColor(IsHover(hkModelCenter, -1), P.Accent, P.CardBorder));
-  FillCircle(Canvas, FModelCenterRect.Left + 16, FModelCenterRect.Top + 17, 8, P.Accent);
-  DrawTextAt(Canvas, FModelCenterRect.Left + 32, FModelCenterRect.Top + 11, '模型中心', P.Text, 9.5, True);
-  if FLocalCount > 0 then
-    Sub := IntToStr(FLocalCount) + ' 个本地模型'
-  else
-    Sub := '下载本地模型';
-  DrawTextAt(Canvas, FModelCenterRect.Right - 12 - TextWidthOf(Canvas, Sub, 8.5, False),
-    FModelCenterRect.Top + 14, Sub, P.Accent, 8.5);
-  AddHit(hkModelCenter, FModelCenterRect, -1);
-
-  // bottom buttons: theme + settings
+  // bottom row: theme + settings
   BtnW := (SIDEBAR_W - 32 - 8) div 2;
-  FThemeBtnRect := Rct(16, H - 58, 16 + BtnW, H - 20);
+  FThemeBtnRect := Rct(16, H - 64, 16 + BtnW, H - 26);
   FillRoundRect(Canvas, FThemeBtnRect.Left, FThemeBtnRect.Top, BtnW, 38, 10,
-    PickColor(IsHover(hkTheme, -1), P.AccentSoft, P.Card));
+    PickColor(IsHover(hkTheme, -1), P.CardHover, P.Card));
   StrokeRoundRect(Canvas, FThemeBtnRect.Left, FThemeBtnRect.Top, BtnW, 38, 10, P.CardBorder);
+  DrawMoonGlyph(Canvas, FThemeBtnRect.Left + 22, FThemeBtnRect.Top + 19, P.TextSub, FTheme = tkDark,
+    PickColor(IsHover(hkTheme, -1), P.CardHover, P.Card));
   if FTheme = tkDark then
-    Txt := '深色模式'
+    Txt := '深色'
   else
-    Txt := '浅色模式';
-  DrawTextAt(Canvas, FThemeBtnRect.Left + (BtnW - TextWidthOf(Canvas, Txt, 9.5, False)) div 2,
-    FThemeBtnRect.Top + 10, Txt, P.Text, 9.5, False);
+    Txt := '浅色';
+  DrawTextAt(Canvas, FThemeBtnRect.Left + 36, FThemeBtnRect.Top + 11, Txt, P.Text, 9.5);
   AddHit(hkTheme, FThemeBtnRect, -1);
 
-  FSettingsBtnRect := Rct(16 + BtnW + 8, H - 58, 16 + BtnW + 8 + BtnW, H - 20);
+  FSettingsBtnRect := Rct(16 + BtnW + 8, H - 64, 16 + BtnW + 8 + BtnW, H - 26);
   FillRoundRect(Canvas, FSettingsBtnRect.Left, FSettingsBtnRect.Top, BtnW, 38, 10,
-    PickColor(IsHover(hkSettings, -1), P.AccentSoft, P.Card));
+    PickColor(IsHover(hkSettings, -1), P.CardHover, P.Card));
   StrokeRoundRect(Canvas, FSettingsBtnRect.Left, FSettingsBtnRect.Top, BtnW, 38, 10, P.CardBorder);
-  Txt := '设置';
-  DrawTextAt(Canvas, FSettingsBtnRect.Left + (BtnW - TextWidthOf(Canvas, Txt, 9.5, False)) div 2,
-    FSettingsBtnRect.Top + 10, Txt, P.Text, 9.5, False);
+  DrawSlidersGlyph(Canvas, FSettingsBtnRect.Left + 22, FSettingsBtnRect.Top + 19, P.TextSub);
+  DrawTextAt(Canvas, FSettingsBtnRect.Left + 36, FSettingsBtnRect.Top + 11, '设置', P.Text, 9.5);
   AddHit(hkSettings, FSettingsBtnRect, -1);
 end;
 
 procedure TAgentChatForm.DrawTopBar(W, H: Integer);
 var
   P: TPalette;
-  Title, Sub, ModelTxt: string;
-  MaxTitleW: Integer;
+  Title, Sub, ModelTxt, Txt: string;
+  MaxTitleW, MsgCount: Integer;
   Vis: Boolean;
-  Txt: string;
 begin
   P := FPal;
   Canvas.Brush.Style := bsSolid;
-  Canvas.Brush.Color := P.Bg;
+  Canvas.Brush.Color := P.TopBar;
   Canvas.FillRect(SIDEBAR_W, 0, W, TOPBAR_H);
   Canvas.Pen.Style := psSolid;
   Canvas.Pen.Width := 1;
@@ -1939,107 +2611,108 @@ begin
   Canvas.Pen.Style := psClear;
 
   if FCurrent <> nil then
-    Title := FCurrent.Title
+  begin
+    Title := FCurrent.Title;
+    MsgCount := FCurrent.MessageCount;
+  end
   else
+  begin
     Title := '新对话';
+    MsgCount := 0;
+  end;
   if FModel = '' then
     ModelTxt := '未选择模型'
   else
-    ModelTxt := FModel;
+    ModelTxt := ShortModelId(FModel);
   Vis := HasVision(FModel);
+
   if FConnState = csOffline then
-    Sub := '网关未连接 · 请在“设置”中检查中转网关地址'
+    Sub := '网关未连接 · 请在“设置”中检查网关地址'
+  else if FBootRunning and (not FDemoMode) then
+    Sub := '正在准备本地运行环境…'
   else
   begin
-    Sub := ModelTxt + ' · ' + GatewayHost(FSettings.BaseURL);
-    if Vis then
-      Sub := Sub + ' · 支持识图';
     if FSettings.AgentMode then
-      Sub := Sub + ' · 智能体模式';
+      Sub := IntToStr(MsgCount) + ' 条消息 · 智能体已开启'
+    else
+      Sub := IntToStr(MsgCount) + ' 条消息 · 纯对话模式';
+    Sub := Sub + ' · ' + GatewayHost(FSettings.BaseURL);
   end;
 
-  // right side buttons
-  FTopThemeBtnRect := Rct(W - 24 - 36, 14, W - 24, 50);
-  FillRoundRect(Canvas, FTopThemeBtnRect.Left, FTopThemeBtnRect.Top, 36, 36, 12,
-    PickColor(IsHover(hkTheme, -2), P.AccentSoft, P.Card));
-  StrokeRoundRect(Canvas, FTopThemeBtnRect.Left, FTopThemeBtnRect.Top, 36, 36, 12, P.CardBorder);
-  if FTheme = tkDark then
-    DrawTextAt(Canvas, FTopThemeBtnRect.Left + (36 - TextWidthOf(Canvas, '浅', 10, True)) div 2,
-      FTopThemeBtnRect.Top + 8, '浅', P.Accent, 10, True)
-  else
-    DrawTextAt(Canvas, FTopThemeBtnRect.Left + (36 - TextWidthOf(Canvas, '深', 10, True)) div 2,
-      FTopThemeBtnRect.Top + 8, '深', P.Accent, 10, True);
+  // right controls
+  FTopThemeBtnRect := Rct(W - 20 - 34, 14, W - 20, 48);
+  FillRoundRect(Canvas, FTopThemeBtnRect.Left, FTopThemeBtnRect.Top, 34, 34, 10,
+    PickColor(IsHover(hkTheme, -2), P.CardHover, P.Card));
+  StrokeRoundRect(Canvas, FTopThemeBtnRect.Left, FTopThemeBtnRect.Top, 34, 34, 10, P.CardBorder);
+  DrawMoonGlyph(Canvas, FTopThemeBtnRect.Left + 17, FTopThemeBtnRect.Top + 17, P.TextSub, FTheme = tkDark,
+    PickColor(IsHover(hkTheme, -2), P.CardHover, P.Card));
   AddHit(hkTheme, FTopThemeBtnRect, -2);
 
-  FModelChipRect := Rct(FTopThemeBtnRect.Left - 10 - 250, 14, FTopThemeBtnRect.Left - 10, 50);
-  FillRoundRect(Canvas, FModelChipRect.Left, FModelChipRect.Top, 250, 36, 12,
+  FModelChipRect := Rct(FTopThemeBtnRect.Left - 8 - 232, 14, FTopThemeBtnRect.Left - 8, 48);
+  FillRoundRect(Canvas, FModelChipRect.Left, FModelChipRect.Top, 232, 34, 10,
     PickColor(FModelMenuOpen, P.AccentSoft, PickColor(IsHover(hkModelChip, -1), P.CardHover, P.Card)));
-  StrokeRoundRect(Canvas, FModelChipRect.Left, FModelChipRect.Top, 250, 36, 12,
+  StrokeRoundRect(Canvas, FModelChipRect.Left, FModelChipRect.Top, 232, 34, 10,
     PickColor(FModelMenuOpen, P.Accent, P.CardBorder));
+  FillCircle(Canvas, FModelChipRect.Left + 13, FModelChipRect.Top + 13, 8,
+    PickColor(Vis, P.Accent, P.TextFaint));
+  Txt := EllipsizeToWidth(Canvas, ModelTxt, 162, 9.5, False);
+  DrawTextAt(Canvas, FModelChipRect.Left + 26, FModelChipRect.Top + 8, Txt, P.Text, 9.5);
   if Vis then
-    FillCircle(Canvas, FModelChipRect.Left + 12, FModelChipRect.Top + 14, 8, P.Accent)
-  else
-    FillCircle(Canvas, FModelChipRect.Left + 12, FModelChipRect.Top + 14, 8, P.TextFaint);
-  Txt := EllipsizeToWidth(Canvas, ModelTxt, 184, 9.5, False);
-  DrawTextAt(Canvas, FModelChipRect.Left + 26, FModelChipRect.Top + 9, Txt, P.Text, 9.5);
-  DrawTextAt(Canvas, FModelChipRect.Right - 24, FModelChipRect.Top + 12, '▼', P.TextSub, 7, False);
+  begin
+    Sub := '识图';
+    DrawTextAt(Canvas, FModelChipRect.Right - 26 - TextWidthOf(Canvas, '识图', 7.5, False) - 8,
+      FModelChipRect.Top + 10, '识图', P.AccentInk, 7.5);
+  end;
+  DrawChevronDown(Canvas, FModelChipRect.Right - 15, FModelChipRect.Top + 17, P.TextSub, 4);
   AddHit(hkModelChip, FModelChipRect, -1);
 
-  // agent mode toggle chip
-  FAgentChipRect := Rct(FModelChipRect.Left - 10 - 88, 14, FModelChipRect.Left - 10, 50);
-  FillRoundRect(Canvas, FAgentChipRect.Left, FAgentChipRect.Top, 88, 36, 12,
+  FAgentChipRect := Rct(FModelChipRect.Left - 8 - 88, 14, FModelChipRect.Left - 8, 48);
+  FillRoundRect(Canvas, FAgentChipRect.Left, FAgentChipRect.Top, 88, 34, 10,
     PickColor(FSettings.AgentMode, P.AccentSoft,
       PickColor(IsHover(hkAgentChip, -1), P.CardHover, P.Card)));
-  StrokeRoundRect(Canvas, FAgentChipRect.Left, FAgentChipRect.Top, 88, 36, 12,
+  StrokeRoundRect(Canvas, FAgentChipRect.Left, FAgentChipRect.Top, 88, 34, 10,
     PickColor(FSettings.AgentMode, P.Accent, P.CardBorder));
-  FillCircle(Canvas, FAgentChipRect.Left + 13, FAgentChipRect.Top + 14, 8,
+  FillCircle(Canvas, FAgentChipRect.Left + 14, FAgentChipRect.Top + 13, 8,
     PickColor(FSettings.AgentMode, P.Accent, P.TextFaint));
-  DrawTextAt(Canvas, FAgentChipRect.Left + 26, FAgentChipRect.Top + 9, '智能体',
-    PickColor(FSettings.AgentMode, P.Accent, P.TextSub), 9.5, FSettings.AgentMode);
+  DrawTextAt(Canvas, FAgentChipRect.Left + 27, FAgentChipRect.Top + 8, '智能体',
+    PickColor(FSettings.AgentMode, P.AccentInk, P.TextSub), 9.5, FSettings.AgentMode);
   AddHit(hkAgentChip, FAgentChipRect, -1);
 
-  // title + subtitle
-  MaxTitleW := FAgentChipRect.Left - 16 - (SIDEBAR_W + 24);
-  if MaxTitleW < 140 then
-    MaxTitleW := 140;
-  DrawTextAt(Canvas, SIDEBAR_W + 24, 10, EllipsizeToWidth(Canvas, Title, MaxTitleW, 12, True), P.Text, 12, True);
-  DrawTextAt(Canvas, SIDEBAR_W + 24, 36, EllipsizeToWidth(Canvas, Sub, MaxTitleW, 8.5, False), P.TextSub, 8.5);
+  // title + subtitle, hidden behind right controls if the window is narrow
+  MaxTitleW := FAgentChipRect.Left - 16 - (SIDEBAR_W + 26);
+  if MaxTitleW < 120 then
+    MaxTitleW := 120;
+  DrawTextAt(Canvas, SIDEBAR_W + 26, 10, EllipsizeToWidth(Canvas, Title, MaxTitleW, 12, True), P.Text, 12, True);
+  DrawTextAt(Canvas, SIDEBAR_W + 26, 36, EllipsizeToWidth(Canvas, Sub, MaxTitleW, 8.5, False), P.TextSub, 8.5);
 end;
 
 procedure TAgentChatForm.DrawThumb(const APic: TPicture; const AR: TRect; ARadius: Integer; ABg: TColor);
 var
-  W, H: Integer;
-  VW, VH: Integer;
+  W, H, VW, VH, TW, TH: Integer;
   Src, Dst: TRect;
   Scale: Double;
-  TW, TH: Integer;
 begin
   W := AR.Right - AR.Left;
   H := AR.Bottom - AR.Top;
   FillRoundRect(Canvas, AR.Left, AR.Top, W, H, ARadius, ABg);
   if (APic = nil) or (APic.Graphic = nil) or (APic.Width <= 0) or (APic.Height <= 0) then
   begin
-    DrawTextAt(Canvas, AR.Left + (W - TextWidthOf(Canvas, '图片', 9, False)) div 2, AR.Top + (H - 16) div 2,
-      '图片', FPal.TextFaint, 9);
+    DrawTextAt(Canvas, AR.Left + (W - TextWidthOf(Canvas, '图片', 9, False)) div 2,
+      AR.Top + (H - 16) div 2, '图片', FPal.TextFaint, 9);
     Exit;
   end;
   VW := APic.Width;
   VH := APic.Height;
-  if W / VW > H / VH then
+  // contain: show the whole picture inside the square (letterboxed with the tile colour)
+  if W / VW < H / VH then
     Scale := W / VW
   else
     Scale := H / VH;
-  TW := Round(VW * Scale);
-  TH := Round(VH * Scale);
-  // source rect keeping aspect ratio (cover)
-  Src.Left := 0;
-  Src.Top := 0;
-  Src.Right := VW;
-  Src.Bottom := VH;
-  Dst.Left := AR.Left + (W - TW) div 2;
-  Dst.Top := AR.Top + (H - TH) div 2;
-  Dst.Right := Dst.Left + TW;
-  Dst.Bottom := Dst.Top + TH;
+  TW := Max(1, Round(VW * Scale));
+  TH := Max(1, Round(VH * Scale));
+  Src := Rct(0, 0, VW, VH);
+  Dst := Rct(AR.Left + (W - TW) div 2, AR.Top + (H - TH) div 2,
+    AR.Left + (W - TW) div 2 + TW, AR.Top + (H - TH) div 2 + TH);
   Canvas.Clipping := True;
   Canvas.ClipRect := AR;
   Canvas.StretchDraw(Dst, APic.Graphic);
@@ -2078,546 +2751,967 @@ begin
   end;
 end;
 
-procedure TAgentChatForm.DrawEmptyState(CX, CY: Integer);
-const
-  ChipLabels: array[0..3] of string = ('解释一段代码', '上传图片并识别', '写一段正则表达式', '打开模型中心');
-var
-  P: TPalette;
-  I, W, TW, TotalW, X, Y: Integer;
-  R: TRect;
-  Txt: string;
-begin
-  P := FPal;
-  // logo
-  FillRoundRect(Canvas, CX - 36, CY - 110, 72, 72, 20, P.Accent);
-  DrawTextAt(Canvas, CX - TextWidthOf(Canvas, 'Z', 28, True) div 2, CY - 104, 'Z', P.AccentText, 28, True);
-
-  // first-run automatic bootstrap view
-  if FBootRunning and (not FDemoMode) then
-  begin
-    Txt := '正在准备你的对话环境…';
-    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 17, True) div 2, CY - 8, Txt, P.Text, 17, True);
-    Txt := FBootText;
-    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 10, False) div 2, CY + 32, Txt, P.TextSub, 10);
-    if FBootPct >= 0 then
-    begin
-      FillRoundRect(Canvas, CX - 160, CY + 66, 320, 8, 4, MixColor(P.Bg, P.Text, 0.10));
-      if FBootPct > 0 then
-        FillRoundRect(Canvas, CX - 160, CY + 66, Max(8, 320 * FBootPct div 100), 8, 4, P.Accent);
-      Txt := IntToStr(FBootPct) + '%';
-      DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 9, True) div 2, CY + 82, Txt, P.TextSub, 9, True);
-    end;
-    Txt := '自动启动 Z-AgentHub 智能体运行时并准备本地模型，无需配置，稍候即可直接对话';
-    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 9, False) div 2, CY + 114, Txt, P.TextFaint, 9);
-    Exit;
-  end;
-
-  Txt := '有什么可以帮你？';
-  DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 17, True) div 2, CY, Txt, P.Text, 17, True);
-  Txt := '基于 Z-AgentHub 智能体框架 · 本地模型开箱即用 · 支持 DeepSeek / OpenAI 账号';
-  DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 10, False) div 2, CY + 38, Txt, P.TextSub, 10);
-
-  // suggestion chips
-  TotalW := 0;
-  for I := 0 to 3 do
-    TotalW := TotalW + TextWidthOf(Canvas, ChipLabels[I], 10, False) + 40;
-  TotalW := TotalW + 3 * 12;
-  X := CX - TotalW div 2;
-  Y := CY + 82;
-  for I := 0 to 3 do
-  begin
-    TW := TextWidthOf(Canvas, ChipLabels[I], 10, False) + 40;
-    R := Rct(X, Y, X + TW, Y + 40);
-    if IsHover(hkSuggestion, I) then
-    begin
-      FillRoundRect(Canvas, R.Left, R.Top, TW, 40, 20, P.AccentSoft);
-      StrokeRoundRect(Canvas, R.Left, R.Top, TW, 40, 20, P.Accent);
-    end
-    else
-    begin
-      FillRoundRect(Canvas, R.Left, R.Top, TW, 40, 20, P.ChipBg);
-      StrokeRoundRect(Canvas, R.Left, R.Top, TW, 40, 20, P.ChipBorder);
-    end;
-    DrawTextAt(Canvas, R.Left + 20, R.Top + 10, ChipLabels[I], P.Text, 10);
-    AddHit(hkSuggestion, R, I);
-    X := X + TW + 12;
-  end;
-
-  if FBootFailed and (not FDemoMode) then
-  begin
-    Txt := '自动准备未完成：' + Copy(FBootText, 1, 40);
-    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 9, False) div 2, Y + 62, Txt, P.Err, 9);
-  end
-  else if FConnState = csOffline then
-  begin
-    Txt := '未检测到网关：启动时会自动拉起内置 Z-AgentHub 运行时，也可在“设置”中检查地址';
-    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 9, False) div 2, Y + 62, Txt, P.TextFaint, 9);
-  end
-  else
-  begin
-    Txt := 'Enter 发送，Shift+Enter 换行；支持 Ctrl+V 粘贴截图，智能体模式会自动调用工具';
-    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 9, False) div 2, Y + 62, Txt, P.TextFaint, 9);
-  end;
-end;
-
 procedure TAgentChatForm.DrawMessages(ViewLeft, ViewRight, ViewTop, ViewBottom: Integer);
 var
-  MI, II, I: Integer;
+  I, J, K, DY, AY, LastW, LastH: Integer;
   ML: TMsgLayout;
-  It: TDrawItem;
   P: TPalette;
-  X, Y, CurX, CurY, LastEndX, LastEndY: Integer;
-  Pic: TPicture;
-  CursorX, CursorY: Integer;
-  HasCursor: Boolean;
-  TmpRight: Integer;
-  RctCopy: TRect;
-
-  function DY(AY: Integer): Integer;
-  begin
-    Result := AY - FScrollY;
-  end;
-
+  It: TDrawItem;
+  R, BR, AR: TRect;
+  Img: TChatImage;
+  F: TChatFile;
+  BubbleR: TRect;
+  LastItem: TDrawItem;
+  HasLastItem: Boolean;
+  IsLast, Selected: Boolean;
+  Dots: string;
+  Phase: Integer;
+  Badge: string;
+  BtnR: TRect;
 begin
   P := FPal;
-  for MI := 0 to High(FMsgLayouts) do
+  Canvas.Clipping := True;
+  Canvas.ClipRect := Rct(SIDEBAR_W, TOPBAR_H, ViewRight, FComposerTop - 8);
+  for I := 0 to High(FMsgLayouts) do
   begin
-    ML := FMsgLayouts[MI];
-    // cull: whole message out of view
-    if (DY(ML.Top + ML.Height) < ViewTop - 20) or (DY(ML.Top) > ViewBottom + 20) then
+    ML := FMsgLayouts[I];
+    DY := -FScrollY;
+    if ML.Top + DY > ViewBottom then
+      Continue;
+    if ML.Top + ML.Height + DY < ViewTop then
       Continue;
 
-    if ML.Role = crAssistant then
+    if ML.Role = crUser then
     begin
-      // avatar
-      FillCircle(Canvas, ViewLeft + 24, DY(ML.Bubble.Top) + 1, 30, P.AvatarBg);
-      DrawTextAt(Canvas, ViewLeft + 24 + 15 - TextWidthOf(Canvas, 'Z', 11, True) div 2,
-        DY(ML.Bubble.Top) + 5, 'Z', P.AccentText, 11, True);
-      // bubble
-      if ML.IsError then
+      BR := ML.Bubble;
+      OffsetRect(BR, 0, DY);
+      // soft shadow and bubble
+      FillRoundRect(Canvas, BR.Left, BR.Top + 2, BR.Right - BR.Left, BR.Bottom - BR.Top, 15,
+        MixColor(P.Bg, P.Shadow, 0.6));
+      FillRoundRect(Canvas, BR.Left, BR.Top, BR.Right - BR.Left, BR.Bottom - BR.Top, 15, P.UserBubble);
+      for J := 0 to High(ML.Items) do
       begin
-        FillRoundRect(Canvas, ML.Bubble.Left, DY(ML.Bubble.Top), ML.Bubble.Right - ML.Bubble.Left,
-          ML.Bubble.Bottom - ML.Bubble.Top, 14, P.BotBubble);
-        StrokeRoundRect(Canvas, ML.Bubble.Left, DY(ML.Bubble.Top), ML.Bubble.Right - ML.Bubble.Left,
-          ML.Bubble.Bottom - ML.Bubble.Top, 14, P.Err);
+        It := ML.Items[J];
+        R := Rct(It.X, It.Y + DY, It.X + It.W, It.Y + It.H + DY);
+        case It.Kind of
+          IK_IMAGE:
+            if (It.ImgIndex >= 0) and (It.ImgIndex < ML.Msg.ImageCount) then
+            begin
+              Img := ML.Msg.Images[It.ImgIndex];
+              DrawThumb(Img.Picture, R, 10, MixColor(P.UserBubble, clWhite, 0.18));
+            end;
+          IK_FILE:
+            if (It.FileIndex >= 0) and (It.FileIndex < ML.Msg.FileCount) then
+            begin
+              F := ML.Msg.Files[It.FileIndex];
+              FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 10,
+                MixColor(P.UserBubble, clWhite, 0.13));
+              StrokeRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 10,
+                MixColor(P.UserBubble, clWhite, 0.30));
+              FillRoundRect(Canvas, R.Left + 9, R.Top + 9, 30, 30, 8,
+                MixColor(P.UserBubble, clWhite, 0.22));
+              Badge := FileExtBadge(F.Name);
+              SetCanvasFont(Canvas, 7.5, True, False, P.UserText);
+              DrawTextAt(Canvas, R.Left + 9 + (30 - TextWidthOf(Canvas, Badge, 7.5, True)) div 2,
+                R.Top + 17, Badge, P.UserText, 7.5, True);
+              DrawTextAt(Canvas, R.Left + 47, R.Top + 7,
+                EllipsizeToWidth(Canvas, F.Name, R.Right - R.Left - 56, 9, True), P.UserText, 9, True);
+              Badge := FormatFileSize(F.SizeBytes);
+              if F.Truncated then
+                Badge := Badge + ' · 已截断';
+              DrawTextAt(Canvas, R.Left + 47, R.Top + 25,
+                EllipsizeToWidth(Canvas, Badge, R.Right - R.Left - 56, 7.5, False),
+                MixColor(P.UserBubble, clWhite, 0.72), 7.5);
+            end;
+          IK_TEXT:
+            DrawRunRow(It.Runs, R.Left, R.Top + 2, 10.5, P.UserText, P.UserText,
+              MixColor(P.UserBubble, clWhite, 0.20));
+          IK_META:
+            begin
+              if ML.Msg.TimeText <> '' then
+                DrawTextAt(Canvas, BR.Right - TextWidthOf(Canvas, ML.Msg.TimeText, 8, False),
+                  R.Top, ML.Msg.TimeText, P.TextFaint, 8);
+            end;
+        end;
+      end;
+      Continue;
+    end;
+
+    // ---------------- assistant / error --------------------------------------
+    BR := ML.Bubble;
+    OffsetRect(BR, 0, DY);
+    // avatar
+    AR := Rct(ChatColumnLeft, ML.Top + DY + 1, ChatColumnLeft + 28, ML.Top + DY + 29);
+    FillCircle(Canvas, AR.Left, AR.Top, 28, P.AvatarBg);
+    DrawTextAt(Canvas, AR.Left + (28 - TextWidthOf(Canvas, 'Z', 10.5, True)) div 2, AR.Top + 5,
+      'Z', P.AccentText, 10.5, True);
+
+    // header line: name, model, time, streaming indicator
+    DrawTextAt(Canvas, ML.Bubble.Left, ML.Top + DY + 4, 'Z-AgentChat', P.Text, 9.5, True);
+    J := TextWidthOf(Canvas, 'Z-AgentChat', 9.5, True);
+    Badge := '';
+    if ML.Msg.Model <> '' then
+      Badge := ShortModelId(ML.Msg.Model);
+    if ML.Msg.TimeText <> '' then
+      if Badge <> '' then
+        Badge := Badge + ' · ' + ML.Msg.TimeText
+      else
+        Badge := ML.Msg.TimeText;
+    if Badge <> '' then
+      DrawTextAt(Canvas, ML.Bubble.Left + J + 10, ML.Top + DY + 6,
+        EllipsizeToWidth(Canvas, Badge, 240, 8, False), P.TextFaint, 8);
+    if FStreaming and (ML.Msg = FStreamMsg) then
+    begin
+      Phase := (FAnimTick div 4) mod 4;
+      Dots := Copy('...', 1, Phase);
+      DrawTextAt(Canvas, ML.Bubble.Left + J + 10 + TextWidthOf(Canvas, Badge, 8, False) +
+        IfInt(Badge <> '', 10, 0), ML.Top + DY + 6, '正在生成' + Dots, P.AccentInk, 8, True);
+    end;
+
+    if ML.IsError then
+    begin
+      FillRoundRect(Canvas, BR.Left, BR.Top, BR.Right - BR.Left, BR.Bottom - BR.Top, 12, P.ErrorBg);
+      StrokeRoundRect(Canvas, BR.Left, BR.Top, BR.Right - BR.Left, BR.Bottom - BR.Top, 12, P.ErrorBorder);
+      for J := 0 to High(ML.Items) do
+      begin
+        It := ML.Items[J];
+        R := Rct(It.X, It.Y + DY, It.X + It.W, It.Y + It.H + DY);
+        case It.Kind of
+          IK_ERR_TITLE:
+            begin
+              FillCircle(Canvas, R.Left, R.Top + 4, 18, P.Err);
+              DrawTextAt(Canvas, R.Left + 7, R.Top + 5, '!', clWhite, 8.5, True);
+              DrawTextAt(Canvas, R.Left + 26, R.Top + 2, It.Text, P.Err, 10.5, True);
+            end;
+          IK_TEXT:
+            DrawRunRow(It.Runs, R.Left, R.Top + 2, 10.5, P.Text, P.InlineCodeBg, P.InlineCodeBg);
+          IK_RETRY:
+            begin
+              FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 8,
+                PickColor(IsHover(hkRetry, ML.MsgIndex), MixColor(P.Err, clWhite, 0.12), P.Err));
+              DrawTextAt(Canvas, R.Left + (R.Right - R.Left - TextWidthOf(Canvas, '重试', 9, True)) div 2,
+                R.Top + 7, '重试', clWhite, 9, True);
+              AddHit(hkRetry, R, ML.MsgIndex);
+            end;
+        end;
+      end;
+      Continue;
+    end;
+
+    HasLastItem := False;
+    LastItem := Default(TDrawItem);
+    for J := 0 to High(ML.Items) do
+    begin
+      It := ML.Items[J];
+      R := Rct(It.X, It.Y + DY, It.X + It.W, It.Y + It.H + DY);
+      case It.Kind of
+        IK_THINK:
+          begin
+            Phase := (FAnimTick div 4) mod 4;
+            Dots := Copy('...', 1, Phase);
+            DrawTextAt(Canvas, R.Left, R.Top, '正在思考' + Dots, P.TextSub, 9.5);
+          end;
+        IK_CODE:
+          begin
+            FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 10, P.CodeBg);
+            StrokeRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 10, P.CodeBorder);
+            // header strip
+            FillRoundRect(Canvas, R.Left + 1, R.Top + 1, R.Right - R.Left - 2, 30, 9, P.CodeHeader);
+            FillBox(Canvas, Rct(R.Left + 1, R.Top + 18, R.Right - 1, R.Top + 32), P.CodeHeader);
+            Canvas.Pen.Style := psSolid;
+            Canvas.Pen.Width := 1;
+            Canvas.Pen.Color := P.CodeBorder;
+            Canvas.MoveTo(R.Left + 1, R.Top + 31);
+            Canvas.LineTo(R.Right - 1, R.Top + 31);
+            Canvas.Pen.Style := psClear;
+            Badge := It.Lang;
+            if Badge = '' then
+              Badge := '代码';
+            DrawTextAt(Canvas, R.Left + 14, R.Top + 8, Badge, P.TextSub, 8.5, False, True);
+            // copy chip
+            BtnR := Rct(R.Right - 14 - 54, R.Top + 4, R.Right - 14, R.Top + 26);
+            FillRoundRect(Canvas, BtnR.Left, BtnR.Top, BtnR.Right - BtnR.Left, BtnR.Bottom - BtnR.Top, 7,
+              PickColor(IsHover(hkCopyCode, It.AuxIndex), P.CardHover, P.CodeHeader));
+            DrawCopyGlyph(Canvas, BtnR.Left + 12, BtnR.Top + 11, P.TextSub);
+            DrawTextAt(Canvas, BtnR.Left + 23, BtnR.Top + 6, '复制', P.TextSub, 8);
+            AddHit(hkCopyCode, BtnR, It.AuxIndex, It.Text);
+            SetCanvasFont(Canvas, 9.5, False, True, P.CodeText);
+            for K := 0 to High(It.Runs) do
+              if It.Runs[K].Text <> '' then
+                Canvas.TextOut(R.Left + 14, R.Top + 38 + K * CODE_LINE_H, It.Runs[K].Text);
+            HasLastItem := True;
+            LastItem := It;
+          end;
+        IK_TEXT:
+          begin
+            DrawRunRow(It.Runs, R.Left, R.Top + IfInt(It.H >= 26, 3, 2),
+              IfDouble(It.H >= 26, 11.5, 10.5), P.Text, P.AccentInk, P.InlineCodeBg);
+            HasLastItem := True;
+            LastItem := It;
+          end;
+      end;
+    end;
+
+    // streaming caret at the tail of the last paragraph/code
+    if FStreaming and (ML.Msg = FStreamMsg) and HasLastItem and ((FAnimTick div 8) mod 2 = 0) then
+    begin
+      if LastItem.Kind = IK_CODE then
+      begin
+        if Length(LastItem.Runs) > 0 then
+        begin
+          SetCanvasFont(Canvas, 9.5, False, True, P.CodeText);
+          LastW := Canvas.TextWidth(LastItem.Runs[High(LastItem.Runs)].Text);
+        end
+        else
+          LastW := 0;
+        FillBox(Canvas, Rct(LastItem.X + 14 + LastW + 2,
+          LastItem.Y + DY + 38 + Max(0, Length(LastItem.Runs) - 1) * CODE_LINE_H + 2,
+          LastItem.X + 14 + LastW + 4,
+          LastItem.Y + DY + 38 + Max(0, Length(LastItem.Runs) - 1) * CODE_LINE_H + 16), P.AccentInk);
+      end
+      else if LastItem.Kind = IK_TEXT then
+      begin
+        LastH := 15;
+        FillBox(Canvas, Rct(LastItem.X + LastItem.W + 3, LastItem.Y + DY + 5,
+          LastItem.X + LastItem.W + 5, LastItem.Y + DY + 5 + LastH), P.AccentInk);
+      end;
+    end;
+
+    // action row (copy / regenerate)
+    if not (FStreaming and (ML.Msg = FStreamMsg)) and (Trim(ML.Msg.Text) <> '') then
+    begin
+      AY := ML.Bubble.Bottom + DY + 6;
+      if AY + 24 <= ViewBottom then
+      begin
+        BtnR := Rct(ML.Bubble.Left, AY, ML.Bubble.Left + 66, AY + 24);
+        if IsHover(hkCopyAnswer, ML.MsgIndex) or (FHoverMsg = ML.MsgIndex) then
+          FillRoundRect(Canvas, BtnR.Left, BtnR.Top, 66, 24, 7, P.HoverItem);
+        DrawCopyGlyph(Canvas, BtnR.Left + 12, BtnR.Top + 11, P.TextSub);
+        DrawTextAt(Canvas, BtnR.Left + 23, BtnR.Top + 4, '复制', P.TextSub, 8.5);
+        AddHit(hkCopyAnswer, BtnR, ML.MsgIndex);
+
+        IsLast := (FCurrent <> nil) and (ML.MsgIndex = FCurrent.MessageCount - 1) and
+          (ML.Msg.Role = crAssistant) and (not ML.Msg.IsError);
+        if IsLast then
+        begin
+          BtnR := Rct(ML.Bubble.Left + 72, AY, ML.Bubble.Left + 72 + 92, AY + 24);
+          if IsHover(hkRegenerate, ML.MsgIndex) then
+            FillRoundRect(Canvas, BtnR.Left, BtnR.Top, 92, 24, 7, P.HoverItem);
+          DrawTextAt(Canvas, BtnR.Left + 12, BtnR.Top + 4, '重新生成', P.TextSub, 8.5);
+          AddHit(hkRegenerate, BtnR, ML.MsgIndex);
+        end;
+      end;
+    end;
+  end;
+  Canvas.Clipping := False;
+end;
+
+procedure TAgentChatForm.DrawEmptyState(CX, CY, ColW: Integer);
+var
+  P: TPalette;
+  GridW, CardW, ZoneW, ZoneH, StartY, I, Col, Row, X, Y: Integer;
+  R: TRect;
+  Titles, Descs: array[0..3] of string;
+  Sub, StageText: string;
+  Steps: array[0..2] of string;
+  StepDone: array[0..2] of Boolean;
+  Phase, W: Integer;
+begin
+  P := FPal;
+  GridW := Min(600, Max(360, ColW - 24));
+  StartY := TOPBAR_H + Max(18, (FViewH - 430) div 2);
+
+  if FBootRunning and (not FDemoMode) then
+  begin
+    W := Min(560, GridW);
+    X := CX - W div 2;
+    Y := TOPBAR_H + Max(30, (FViewH - 330) div 2);
+    FillRoundRect(Canvas, X, Y + 4, W, 318, 18, MixColor(P.Bg, P.Shadow, 0.55));
+    FillRoundRect(Canvas, X, Y, W, 318, 18, P.Card);
+    StrokeRoundRect(Canvas, X, Y, W, 318, 18, P.CardBorder);
+    FillRoundRect(Canvas, CX - 26, Y + 28, 52, 52, 15, P.Accent);
+    DrawTextAt(Canvas, CX - 7, Y + 38, 'Z', P.AccentText, 17, True);
+    Sub := '正在准备对话环境';
+    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Sub, 15, True) div 2, Y + 94, Sub, P.Text, 15, True);
+    StageText := FBootText;
+    if StageText = '' then
+      StageText := '检查 Z-AgentHub 网关与本地模型…';
+    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, EllipsizeToWidth(Canvas, StageText, W - 60, 9.5, False), 9.5, False) div 2,
+      Y + 124, EllipsizeToWidth(Canvas, StageText, W - 60, 9.5, False), P.TextSub, 9.5);
+    // progress track
+    FillRoundRect(Canvas, X + 36, Y + 158, W - 72, 6, 3, MixColor(P.Card, P.Text, 0.10));
+    if FBootPct >= 0 then
+      FillRoundRect(Canvas, X + 36, Y + 158, Max(6, (W - 72) * Min(100, FBootPct) div 100), 6, 3, P.Accent)
+    else
+      FillRoundRect(Canvas, X + 36 + ((FAnimTick * 9) mod (W - 120)), Y + 158, 48, 6, 3, P.Accent);
+
+    Steps[0] := '检查或启动内置 Z-AgentHub 网关';
+    Steps[1] := '准备本地 GGUF 模型与推理服务';
+    Steps[2] := '连接模型并加载对话能力';
+    StepDone[0] := FBootStage in [ssLocal, ssDownload, ssGateway, ssReady];
+    StepDone[1] := FBootStage in [ssGateway, ssReady];
+    StepDone[2] := FBootStage = ssReady;
+    Y := TOPBAR_H + Max(30, (FViewH - 330) div 2) + 190;
+    for I := 0 to 2 do
+    begin
+      if StepDone[I] then
+      begin
+        FillCircle(Canvas, X + 44, Y + 2, 16, P.AccentSoft);
+        DrawCheckGlyph(Canvas, X + 52, Y + 10, P.AccentInk);
       end
       else
       begin
-        FillRoundRect(Canvas, ML.Bubble.Left, DY(ML.Bubble.Top), ML.Bubble.Right - ML.Bubble.Left,
-          ML.Bubble.Bottom - ML.Bubble.Top, 14, P.BotBubble);
-        StrokeRoundRect(Canvas, ML.Bubble.Left, DY(ML.Bubble.Top), ML.Bubble.Right - ML.Bubble.Left,
-          ML.Bubble.Bottom - ML.Bubble.Top, 14, P.BotBorder);
+        FillCircle(Canvas, X + 44, Y + 2, 16, MixColor(P.Card, P.Text, 0.08));
+        FillCircle(Canvas, X + 49, Y + 7, 6, P.TextFaint);
       end;
-    end
-    else
-    begin
-      FillRoundRect(Canvas, ML.Bubble.Left, DY(ML.Bubble.Top), ML.Bubble.Right - ML.Bubble.Left,
-        ML.Bubble.Bottom - ML.Bubble.Top, 16, P.UserBubble);
+      DrawTextAt(Canvas, X + 70, Y + 2, Steps[I], PickColor(StepDone[I], P.TextSub, P.Text), 9.5);
+      Inc(Y, 32);
     end;
+    Exit;
+  end;
 
-    HasCursor := False;
-    CursorX := 0;
-    CursorY := 0;
-    LastEndX := 0;
-    LastEndY := 0;
+  // brand mark
+  FillRoundRect(Canvas, CX - 26, StartY, 52, 52, 15, P.Accent);
+  DrawTextAt(Canvas, CX - 7, StartY + 10, 'Z', P.AccentText, 17, True);
+  FillRoundRect(Canvas, CX + 16, StartY + 38, 13, 9, 4, P.Accent);
 
-    for II := 0 to High(ML.Items) do
-    begin
-      It := ML.Items[II];
-      case It.Kind of
-        IK_TEXT:
+  Sub := '今天想聊点什么？';
+  DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Sub, 19, True) div 2, StartY + 64, Sub, P.Text, 19, True);
+  Sub := '本地模型开箱即用 · 拖入代码文件、粘贴截图，或接入 DeepSeek / OpenAI 账号';
+  DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Sub, 9.5, False) div 2, StartY + 98,
+    EllipsizeToWidth(Canvas, Sub, GridW, 9.5, False), P.TextSub, 9.5);
+
+  // drop zone
+  ZoneW := Min(580, GridW);
+  ZoneH := 58;
+  R := Rct(CX - ZoneW div 2, StartY + 130, CX + ZoneW div 2, StartY + 130 + ZoneH);
+  Canvas.Brush.Style := bsSolid;
+  Canvas.Brush.Color := MixColor(P.Bg, P.Card, 0.45);
+  Canvas.Pen.Style := psDot;
+  Canvas.Pen.Width := 1;
+  Canvas.Pen.Color := P.AccentRing;
+  Canvas.RoundRect(R.Left, R.Top, R.Right, R.Bottom, 12, 12);
+  Canvas.Pen.Style := psClear;
+  DrawFileGlyph(Canvas, R.Left + 18, R.Top + 20, P.AccentInk);
+  DrawTextAt(Canvas, R.Left + 40, R.Top + 12, '把代码 / 文本 / 配置文件或图片拖到这里',
+    P.Text, 9.5, True);
+  DrawTextAt(Canvas, R.Left + 40, R.Top + 32, '支持一次拖入多个文件 · 也可以 Ctrl+V 粘贴剪贴板截图',
+    P.TextSub, 8.5);
+  AddHit(hkAttachFile, R, -1);
+
+  Titles[0] := '解释一段代码';
+  Descs[0] := '拖入源码或粘贴片段，逐段讲清楚';
+  Titles[1] := '读取项目文件';
+  Descs[1] := '选择代码文件，总结结构与潜在问题';
+  Titles[2] := '识别图片内容';
+  Descs[2] := '拖入或粘贴截图，询问图中信息';
+  Titles[3] := '打开模型中心';
+  Descs[3] := '管理本地模型与 DeepSeek / OpenAI';
+  CardW := (GridW - 12) div 2;
+  for I := 0 to 3 do
+  begin
+    Col := I mod 2;
+    Row := I div 2;
+    X := CX - GridW div 2 + Col * (CardW + 12);
+    Y := StartY + 204 + Row * (76 + 12);
+    R := Rct(X, Y, X + CardW, Y + 76);
+    FillRoundRect(Canvas, R.Left, R.Top, CardW, 76, 12,
+      PickColor(IsHover(hkSuggestion, I), P.AccentSoft, P.Card));
+    StrokeRoundRect(Canvas, R.Left, R.Top, CardW, 76, 12,
+      PickColor(IsHover(hkSuggestion, I), P.Accent, P.CardBorder));
+    // icon tile
+    FillRoundRect(Canvas, R.Left + 14, R.Top + 18, 38, 38, 10,
+      PickColor(IsHover(hkSuggestion, I), P.Card, P.AccentSoft));
+    case I of
+      0:
         begin
-          Y := DY(It.Y);
-          if (Y + It.H < ViewTop) or (Y > ViewBottom) then
-            Continue;
-          if ML.Role = crUser then
-          begin
-            DrawRunRow(It.Runs, It.X, Y, 10.5, P.UserText, P.UserText, MixColor(P.UserBubble, clWhite, 0.18));
-            LastEndX := It.X + It.W;
-            LastEndY := Y;
-          end
-          else
-          begin
-            if ML.IsError then
-              DrawRunRow(It.Runs, It.X, Y, 10.5, P.Err, P.Err, P.CodeBg)
-            else
-              DrawRunRow(It.Runs, It.X, Y, 10.5, P.Text, P.CodeText, P.InlineCodeBg);
-            LastEndX := It.X + It.W;
-            LastEndY := Y;
-          end;
-          HasCursor := True;
+          DrawTextAt(Canvas, R.Left + 24, R.Top + 27, '</>', P.AccentInk, 9.5, True, True);
         end;
-        IK_CODE:
+      1:
+        DrawFileGlyph(Canvas, R.Left + 27, R.Top + 29, P.AccentInk);
+      2:
+        DrawImageGlyph(Canvas, R.Left + 25, R.Top + 30, P.AccentInk);
+      3:
         begin
-          Y := DY(It.Y);
-          if (Y + It.H < ViewTop) or (Y > ViewBottom) then
-            Continue;
-          FillRoundRect(Canvas, It.X, Y, It.W, It.H, 10, P.CodeBg);
-          StrokeRoundRect(Canvas, It.X, Y, It.W, It.H, 10, P.CodeBorder);
-          CurY := Y + 10;
-          if It.Lang <> '' then
-          begin
-            DrawTextAt(Canvas, It.X + It.W - 12 - TextWidthOf(Canvas, It.Lang, 8, False), Y + 7, It.Lang, P.TextFaint, 8);
-            Inc(CurY, 18);
-          end;
-          CurX := It.X + 14;
-          for I := 0 to High(It.Runs) do
-          begin
-            SetCanvasFont(Canvas, 9.5, False, True, P.CodeText);
-            Canvas.Brush.Style := bsClear;
-            if It.Runs[I].Text <> '' then
-              Canvas.TextOut(CurX, CurY, It.Runs[I].Text);
-            Inc(CurY, CODE_LINE_H);
-          end;
-          LastEndX := It.X + It.W - 6;
-          LastEndY := Y + It.H - CODE_LINE_H - 2;
-          HasCursor := True;
+          Canvas.Pen.Style := psSolid;
+          Canvas.Pen.Width := 2;
+          Canvas.Pen.Color := P.AccentInk;
+          Canvas.Brush.Style := bsClear;
+          Canvas.Rectangle(R.Left + 26, R.Top + 29, R.Left + 40, R.Top + 43);
+          Canvas.Rectangle(R.Left + 30, R.Top + 33, R.Left + 36, R.Top + 39);
+          Canvas.Pen.Style := psClear;
+          Canvas.Brush.Style := bsSolid;
         end;
-        IK_IMAGE:
-        begin
-          Y := DY(It.Y);
-          if (Y + It.H < ViewTop) or (Y > ViewBottom) then
-            Continue;
-          Pic := nil;
-          if It.ImgIndex < ML.Msg.ImageCount then
-            Pic := ML.Msg.Images[It.ImgIndex].Picture;
-          DrawThumb(Pic, Rct(It.X, Y, It.X + It.W, Y + It.H), 10,
-            PickColor(ML.Role = crUser, MixColor(P.UserBubble, clWhite, 0.12), P.ThumbBg));
-        end;
-        IK_META:
-        begin
-          Y := DY(It.Y);
-          if (Y + It.H < ViewTop) or (Y > ViewBottom) then
-            Continue;
-          if It.W = 18 then
-          begin
-            // error icon
-            FillCircle(Canvas, It.X, Y, 18, P.Err);
-            DrawTextAt(Canvas, It.X + 6, Y + 0, '!', clWhite, 10, True);
-          end
-          else if ML.Role = crUser then
-          begin
-            TmpRight := ML.Bubble.Right;
-            DrawTextAt(Canvas, TmpRight - TextWidthOf(Canvas, It.Text, 8.5, False), Y, It.Text, P.TextFaint, 8.5);
-          end
-          else
-            DrawTextAt(Canvas, It.X, Y, It.Text, P.TextFaint, 8.5);
-        end;
-        IK_THINK:
-        begin
-          Y := DY(It.Y);
-          // animated three dots
-          for I := 0 to 2 do
-          begin
-            if (FAnimTick mod 3) = I then
-              FillCircle(Canvas, It.X + I * 14, Y + 4, 8, P.Accent)
-            else
-              FillCircle(Canvas, It.X + I * 14, Y + 4, 8, MixColor(P.BotBubble, P.Accent, 0.35));
-          end;
-        end;
-      end;
     end;
+    DrawTextAt(Canvas, R.Left + 64, R.Top + 17, Titles[I], P.Text, 10, True);
+    DrawTextAt(Canvas, R.Left + 64, R.Top + 41,
+      EllipsizeToWidth(Canvas, Descs[I], CardW - 74, 8.5, False), P.TextSub, 8.5);
+    AddHit(hkSuggestion, R, I);
+  end;
 
-    // streaming cursor
-    if HasCursor and FStreaming and (ML.Msg = FStreamMsg) then
-    begin
-      if (FAnimTick mod 2) = 0 then
-      begin
-        CursorX := LastEndX + 3;
-        CursorY := LastEndY + 3;
-        FillRoundRect(Canvas, CursorX, CursorY, 3, 16, 1, P.Accent);
-      end;
-    end;
-
-    // hover copy button on assistant answers
-    if (ML.Role = crAssistant) and (not ML.IsError) and (FHoverMsg = ML.MsgIndex) and
-      (not (FStreaming and (ML.Msg = FStreamMsg))) then
-    begin
-      RctCopy := Rct(ML.Bubble.Right - 52, DY(ML.Bubble.Top) - 10, ML.Bubble.Right - 4, DY(ML.Bubble.Top) + 12);
-      FillRoundRect(Canvas, RctCopy.Left, RctCopy.Top, 48, 22, 8, P.Card);
-      StrokeRoundRect(Canvas, RctCopy.Left, RctCopy.Top, 48, 22, 8, P.CardBorder);
-      DrawTextAt(Canvas, RctCopy.Left + 10, RctCopy.Top + 3, '复制', P.TextSub, 8);
-      AddHit(hkCopyAnswer, RctCopy, ML.MsgIndex);
-    end;
+  if FConnState = csOffline then
+  begin
+    Sub := '网关当前未连接：可打开“模型中心”重新检测，或在“设置”中检查网关地址。';
+    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Sub, 8.5, False) div 2,
+      StartY + 388, Sub, P.Warn, 8.5);
+    if not FDemoMode then
+      AddHit(hkRetryBoot, Rct(CX - 60, StartY + 406, CX + 60, StartY + 436), -1);
+  end
+  else
+  begin
+    Sub := 'Enter 发送 · Shift+Enter 换行 · Ctrl+O 添加文件 · Ctrl+N 新建对话';
+    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Sub, 8.5, False) div 2,
+      StartY + 388, Sub, P.TextFaint, 8.5);
   end;
 end;
 
 procedure TAgentChatForm.DrawChatArea(W, H: Integer);
 var
-  ViewLeft, ViewRight, ViewTop, ViewBottom, ViewW, ViewH: Integer;
-  TrackX, TrackTop, TrackH, ThumbH, ThumbY, MaxS: Integer;
   P: TPalette;
+  ViewRight, ViewTop, ViewBottom, TrackTop, TrackBottom, TrackH, ThumbH, MaxS, ThumbY: Integer;
+  CX, ColW, PillW, PillX, PillY: Integer;
+  R: TRect;
+  Sub: string;
 begin
   P := FPal;
-  ViewLeft := SIDEBAR_W;
   ViewRight := W - SCROLLBAR_W;
   ViewTop := TOPBAR_H;
-  ViewBottom := H - FComposerH + 2;
-  ViewW := ViewRight - ViewLeft;
-  ViewH := ViewBottom - ViewTop;
-  FThumbRect := Rct(0, 0, 0, 0);
-
-  Canvas.Clipping := True;
-  Canvas.ClipRect := Rct(ViewLeft, ViewTop, W, ViewBottom);
+  ViewBottom := FComposerTop - 10;
+  if FViewH < 20 then
+    FViewH := Max(20, ViewBottom - ViewTop);
 
   if (FCurrent = nil) or (FCurrent.MessageCount = 0) then
-    DrawEmptyState(ViewLeft + ViewW div 2, ViewTop + ViewH div 2 - 30)
-  else
-    DrawMessages(ViewLeft, ViewRight, ViewTop, ViewBottom);
-  Canvas.Clipping := False;
-
-  // scrollbar
-  if FContentH > FViewH + 1 then
   begin
-    TrackX := W - 12;
-    TrackTop := TOPBAR_H + 6;
-    TrackH := ViewBottom - TOPBAR_H - 12;
-    if TrackH < 20 then
-      TrackH := 20;
-    ThumbH := Max(40, Round(TrackH * FViewH / FContentH));
-    if ThumbH > TrackH then
-      ThumbH := TrackH;
-    MaxS := FContentH - FViewH;
-    ThumbY := TrackTop;
-    if MaxS > 0 then
-      ThumbY := TrackTop + Round((TrackH - ThumbH) * FScrollY / MaxS);
-    FillRoundRect(Canvas, TrackX, TrackTop, 6, TrackH, 3, P.ScrollTrack);
-    FillRoundRect(Canvas, TrackX, ThumbY, 6, ThumbH, 3, P.ScrollThumb);
-    FThumbRect := Rct(TrackX, ThumbY, TrackX + 6, ThumbY + ThumbH);
-    AddHit(hkScrollTrack, Rct(TrackX - 4, TrackTop, TrackX + 10, TrackTop + TrackH), 0);
+    CX := (ChatColumnLeft + ChatColumnRight) div 2;
+    ColW := ChatColumnW;
+    DrawEmptyState(CX, TOPBAR_H, ColW);
+    Exit;
   end;
+
+  DrawMessages(SIDEBAR_W, ViewRight, ViewTop, ViewBottom);
+
+  if FContentH > FViewH then
+  begin
+    TrackTop := TOPBAR_H + 8;
+    TrackBottom := ViewBottom - 8;
+    TrackH := TrackBottom - TrackTop;
+    if TrackH > 20 then
+    begin
+      MaxS := FContentH - FViewH;
+      ThumbH := Max(36, Round(TrackH * FViewH / FContentH));
+      if ThumbH > TrackH then
+        ThumbH := TrackH;
+      if MaxS > 0 then
+        ThumbY := TrackTop + Round((TrackH - ThumbH) * FScrollY / MaxS)
+      else
+        ThumbY := TrackTop;
+      FThumbRect := Rct(W - SCROLLBAR_W + 3, ThumbY, W - SCROLLBAR_W + 3 + 5, ThumbY + ThumbH);
+      // scrollbar hit area
+      FillRoundRect(Canvas, W - SCROLLBAR_W + 4, ThumbY, 3, ThumbH, 2,
+        PickColor(FDragScroll or IsHover(hkScrollTrack, -1), P.AccentInk, P.ScrollThumb));
+      AddHit(hkScrollTrack, Rct(W - SCROLLBAR_W + 1, TrackTop, W, TrackBottom), -1);
+    end
+    else
+      FThumbRect := Rct(0, 0, 0, 0);
+
+    // floating "back to latest" control when the reader is away from the tail
+    if (not FStickBottom) and (FScrollY < MaxS - 6) then
+    begin
+      Sub := '回到最新';
+      PillW := 108;
+      PillX := ChatColumnRight - PillW;
+      PillY := ViewBottom - 44;
+      if PillY < TOPBAR_H + 6 then
+        PillY := TOPBAR_H + 6;
+      R := Rct(PillX, PillY, PillX + PillW, PillY + 34);
+      FillRoundRect(Canvas, R.Left, R.Top + 2, PillW, 34, 17,
+        MixColor(P.Bg, P.Shadow, 0.55));
+      FillRoundRect(Canvas, R.Left, R.Top, PillW, 34, 17, P.Card);
+      StrokeRoundRect(Canvas, R.Left, R.Top, PillW, 34, 17,
+        PickColor(IsHover(hkScrollBottom, -1), P.Accent, P.CardBorder));
+      // down arrow
+      Canvas.Pen.Style := psSolid;
+      Canvas.Pen.Width := 2;
+      Canvas.Pen.Color := P.AccentInk;
+      Canvas.MoveTo(R.Left + 17, R.Top + 12);
+      Canvas.LineTo(R.Left + 22, R.Top + 17);
+      Canvas.LineTo(R.Left + 27, R.Top + 12);
+      Canvas.MoveTo(R.Left + 22, R.Top + 15);
+      Canvas.LineTo(R.Left + 22, R.Top + 23);
+      Canvas.Pen.Style := psClear;
+      DrawTextAt(Canvas, R.Left + 34, R.Top + 8, Sub, P.Text, 9, True);
+      if FStreaming and FUnseenAway then
+        FillCircle(Canvas, R.Right - 17, R.Top + 11, 7, P.Accent);
+      AddHit(hkScrollBottom, R, -1);
+    end;
+  end
+  else
+    FThumbRect := Rct(0, 0, 0, 0);
 end;
 
 procedure TAgentChatForm.DrawComposer(W, H: Integer);
 var
   P: TPalette;
-  X, Y, I, TW: Integer;
-  R, BR: TRect;
-  IsFocused: Boolean;
-  Txt: string;
-  Pic: TPicture;
-  HoverSend: Boolean;
+  R, MR, BR: TRect;
+  I, BW, BH, Cat, TX: Integer;
+  Item: TAttachLayoutItem;
+  Img: TChatImage;
+  F: TChatFile;
+  Soft, Ink: TColor;
+  Badge, Txt, HintTxt: string;
   CanSend: Boolean;
 begin
   P := FPal;
-  // card
-  IsFocused := FMemoFocused;
-  FillRoundRect(Canvas, FComposerCard.Left, FComposerCard.Top, FComposerCard.Right - FComposerCard.Left,
-    FComposerCard.Bottom - FComposerCard.Top, 16, P.Card);
-  StrokeRoundRect(Canvas, FComposerCard.Left, FComposerCard.Top, FComposerCard.Right - FComposerCard.Left,
-    FComposerCard.Bottom - FComposerCard.Top, 16, PickColor(IsFocused, P.Accent, P.CardBorder));
+  // shadow + card
+  R := FComposerCard;
+  FillRoundRect(Canvas, R.Left, R.Top + 3, R.Right - R.Left, R.Bottom - R.Top, 17,
+    MixColor(P.Bg, P.Shadow, 0.62));
+  FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 17, P.Card);
+  StrokeRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 17,
+    PickColor(FMemoFocused, P.Accent, P.CardBorder));
 
-  // attachments row
-  if FAttachments.Count > 0 then
+  // attachment strip
+  for I := 0 to High(FAttachLayout) do
   begin
-    for I := 0 to FAttachments.Count - 1 do
+    Item := FAttachLayout[I];
+    MR := Rct(R.Left + 18 + Item.R.Left, R.Top + 10 + Item.R.Top,
+      R.Left + 18 + Item.R.Right, R.Top + 10 + Item.R.Bottom);
+    BW := MR.Right - MR.Left;
+    BH := MR.Bottom - MR.Top;
+    if Item.Kind = 0 then
     begin
-      X := FComposerCard.Left + 16 + I * (66 + 8);
-      Y := FAttachments.Count * 0 + FComposerCard.Top + 10;
-      R := Rct(X, Y, X + 66, Y + 66);
-      Pic := TChatImage(FAttachments[I]).Picture;
-      DrawThumb(Pic, R, 10, P.ThumbBg);
-      StrokeRoundRect(Canvas, R.Left, R.Top, 66, 66, 10, P.CardBorder);
-      BR := Rct(R.Right - 20, R.Top - 6, R.Right + 2, R.Top + 16);
-      if IsHover(hkRemoveAttach, I) then
-        FillCircle(Canvas, BR.Left, BR.Top, 22, P.Err)
-      else
-        FillCircle(Canvas, BR.Left, BR.Top, 22, P.Text);
-      DrawTextAt(Canvas, BR.Left + 6, BR.Top + 1, '×', P.Card, 10, True);
-      AddHit(hkRemoveAttach, Rct(BR.Left - 4, BR.Top - 4, BR.Left + 26, BR.Top + 26), I);
+      if (Item.Index >= 0) and (Item.Index < FImages.Count) then
+      begin
+        Img := TChatImage(FImages[Item.Index]);
+        DrawThumb(Img.Picture, MR, 10, P.ThumbBg);
+        StrokeRoundRect(Canvas, MR.Left, MR.Top, BW, BH, 10, P.CardBorder);
+        BR := Rct(MR.Right - 21, MR.Top - 4, MR.Right + 3, MR.Top + 20);
+        FillRoundRect(Canvas, BR.Left, BR.Top, 24, 24, 12,
+          PickColor(IsHover(hkRemoveImage, Item.Index), P.Err, P.OverlayBg));
+        DrawCloseGlyph(Canvas, BR.Left + 12, BR.Top + 12, 3, P.OverlayText);
+        AddHit(hkRemoveImage, BR, Item.Index);
+      end;
+    end
+    else if (Item.Index >= 0) and (Item.Index < FFiles.Count) then
+    begin
+      F := TChatFile(FFiles[Item.Index]);
+      FillRoundRect(Canvas, MR.Left, MR.Top, BW, BH, 10, P.Bg);
+      StrokeRoundRect(Canvas, MR.Left, MR.Top, BW, BH, 10,
+        PickColor(IsHover(hkRemoveFile, Item.Index), P.Accent, P.ChipBorder));
+      Cat := FileCategoryOf(F.Name);
+      Soft := P.AccentSoft;
+      Ink := P.AccentInk;
+      case Cat of
+        FC_DATA: begin Soft := MixColor(P.Card, P.Warn, 0.16); Ink := P.Warn; end;
+        FC_DOC: begin Soft := MixColor(P.Card, P.TextSub, 0.12); Ink := P.TextSub; end;
+      end;
+      FillRoundRect(Canvas, MR.Left + 8, MR.Top + 8, 32, 32, 8, Soft);
+      Badge := FileExtBadge(F.Name);
+      SetCanvasFont(Canvas, 7.5, True, False, Ink);
+      DrawTextAt(Canvas, MR.Left + 8 + (32 - TextWidthOf(Canvas, Badge, 7.5, True)) div 2,
+        MR.Top + 17, Badge, Ink, 7.5, True);
+      DrawTextAt(Canvas, MR.Left + 47, MR.Top + 7,
+        EllipsizeToWidth(Canvas, F.Name, BW - 47 - 28, 9, True), P.Text, 9, True);
+      Txt := FormatFileSize(F.SizeBytes);
+      if F.Truncated then
+        Txt := Txt + ' · 已截断';
+      DrawTextAt(Canvas, MR.Left + 47, MR.Top + 25,
+        EllipsizeToWidth(Canvas, Txt, BW - 47 - 26, 7.5, False), P.TextSub, 7.5);
+      BR := Rct(MR.Right - 26, MR.Top + 13, MR.Right - 4, MR.Top + 35);
+      FillRoundRect(Canvas, BR.Left, BR.Top, 22, 22, 7,
+        PickColor(IsHover(hkRemoveFile, Item.Index), P.Err, P.Bg));
+      DrawCloseGlyph(Canvas, BR.Left + 11, BR.Top + 11, 3,
+        PickColor(IsHover(hkRemoveFile, Item.Index), clWhite, P.TextSub));
+      AddHit(hkRemoveFile, BR, Item.Index);
     end;
   end;
 
-  // attach button
-  if IsHover(hkAttach, -1) then
-    FillRoundRect(Canvas, FAttachBtnRect.Left, FAttachBtnRect.Top, FAttachBtnRect.Right - FAttachBtnRect.Left,
-      FAttachBtnRect.Bottom - FAttachBtnRect.Top, 10, P.AccentSoft)
-  else
-    FillRoundRect(Canvas, FAttachBtnRect.Left, FAttachBtnRect.Top, FAttachBtnRect.Right - FAttachBtnRect.Left,
-      FAttachBtnRect.Bottom - FAttachBtnRect.Top, 10, MixColor(P.Card, P.AccentSoft, 0.55));
-  Txt := '＋ 图片';
-  DrawTextAt(Canvas, FAttachBtnRect.Left + (FAttachBtnRect.Right - FAttachBtnRect.Left - TextWidthOf(Canvas, Txt, 9.5, False)) div 2,
-    FAttachBtnRect.Top + 7, Txt, P.Accent, 9.5, False);
-  AddHit(hkAttach, FAttachBtnRect, -1);
+  // toolbar buttons
+  R := FAttachFileBtnRect;
+  FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 9,
+    PickColor(IsHover(hkAttachFile, -1), MixColor(P.AccentSoft, P.Accent, 0.16), P.AccentSoft));
+  StrokeRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 9,
+    PickColor(IsHover(hkAttachFile, -1), P.Accent, P.AccentRing));
+  DrawPlusGlyph(Canvas, R.Left + 17, R.Top + 16, 4, P.AccentInk);
+  DrawTextAt(Canvas, R.Left + 29, R.Top + 8, '添加文件', P.AccentInk, 9, True);
+  AddHit(hkAttachFile, R, -1);
 
-  // hint text
-  Txt := 'Enter 发送 · Shift+Enter 换行';
-  DrawTextAt(Canvas, FAttachBtnRect.Right + 14, FAttachBtnRect.Top + 8, Txt, P.TextFaint, 8.5);
+  R := FAttachImageBtnRect;
+  FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 9,
+    PickColor(IsHover(hkAttachImage, -1), P.CardHover, P.Bg));
+  StrokeRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 9, P.ChipBorder);
+  DrawImageGlyph(Canvas, R.Left + 12, R.Top + 9, P.TextSub);
+  DrawTextAt(Canvas, R.Left + 33, R.Top + 8, '图片', P.Text, 9);
+  AddHit(hkAttachImage, R, -1);
+
+  // shortcut hint between toolbar and send button
+  TX := FAttachImageBtnRect.Right + 14;
+  HintTxt := 'Enter 发送 · Shift+Enter 换行';
+  if FFiles.Count > 0 then
+    HintTxt := '已附 ' + IntToStr(FFiles.Count) + ' 个文件 · ' + HintTxt;
+  if FSendBtnRect.Left - 12 - TX > 150 then
+    DrawTextAt(Canvas, TX, FAttachFileBtnRect.Top + 9,
+      EllipsizeToWidth(Canvas, HintTxt, FSendBtnRect.Left - 12 - TX, 8, False), P.TextFaint, 8);
 
   // send / stop button
-  CanSend := (Trim(MemoInput.Text) <> '') or (FAttachments.Count > 0);
+  R := FSendBtnRect;
   if FStreaming then
   begin
-    FillRoundRect(Canvas, FSendBtnRect.Left, FSendBtnRect.Top, 40, 40, 20,
-      PickColor(IsHover(hkStop, -1), P.Err, MixColor(P.Err, P.Card, 0.12)));
-    // stop square
-    FillRoundRect(Canvas, FSendBtnRect.Left + 13, FSendBtnRect.Top + 13, 14, 14, 3, clWhite);
-    AddHit(hkStop, FSendBtnRect, -1);
+    FillCircle(Canvas, R.Left, R.Top, 38,
+      PickColor(IsHover(hkStop, -1), MixColor(P.ErrorBg, P.Err, 0.16), P.ErrorBg));
+    StrokeRoundRect(Canvas, R.Left + 1, R.Top + 1, 36, 36, 18, P.ErrorBorder);
+    FillRoundRect(Canvas, R.Left + 13, R.Top + 13, 12, 12, 3, P.Err);
+    AddHit(hkStop, R, -1);
   end
   else
   begin
-    HoverSend := IsHover(hkSend, -1);
+    CanSend := (Trim(MemoInput.Text) <> '') or (FImages.Count > 0) or (FFiles.Count > 0);
     if CanSend then
-      FillRoundRect(Canvas, FSendBtnRect.Left, FSendBtnRect.Top, 40, 40, 20,
-        PickColor(HoverSend, P.AccentHover, P.Accent))
+      FillCircle(Canvas, R.Left, R.Top, 38,
+        PickColor(IsHover(hkSend, -1), P.AccentHover, P.Accent))
     else
-      FillRoundRect(Canvas, FSendBtnRect.Left, FSendBtnRect.Top, 40, 40, 20, MixColor(P.Card, P.Text, 0.14));
-    // arrow up glyph
-    Canvas.Pen.Style := psSolid;
-    Canvas.Pen.Width := 2;
-    if CanSend then
-      Canvas.Pen.Color := clWhite
-    else
-      Canvas.Pen.Color := P.TextFaint;
-    X := FSendBtnRect.Left + 20;
-    Y := FSendBtnRect.Top + 12;
-    Canvas.MoveTo(X, Y + 16);
-    Canvas.LineTo(X, Y + 2);
-    Canvas.MoveTo(X - 6, Y + 8);
-    Canvas.LineTo(X, Y + 2);
-    Canvas.LineTo(X + 6, Y + 8);
-    Canvas.Pen.Style := psClear;
-    AddHit(hkSend, FSendBtnRect, -1);
+      FillCircle(Canvas, R.Left, R.Top, 38, MixColor(P.Card, P.Text, 0.12));
+    DrawArrowUpGlyph(Canvas, R.Left + 19, R.Top + 19,
+      PickColor(CanSend, P.AccentText, P.TextFaint));
+    AddHit(hkSend, R, -1);
   end;
 end;
 
 procedure TAgentChatForm.DrawModelMenu(W, H: Integer);
 var
   P: TPalette;
-  MenuW, RowH, I, RowCount, MX, MY, MH, MaxRows: Integer;
-  R: TRect;
-  Txt: string;
-  M: TModelInfo;
-  Sel: Boolean;
+  PanelW, PanelH, X, Y, I, RowY: Integer;
+  R, RowR: TRect;
+  Sub, Badge: string;
+  Selected: Boolean;
 begin
   P := FPal;
-  MenuW := 316;
-  RowH := 40;
-  MX := FModelChipRect.Right - MenuW;
-  if MX < SIDEBAR_W + 8 then
-    MX := SIDEBAR_W + 8;
-  MY := FModelChipRect.Bottom + 8;
-  RowCount := Length(FModels);
-  if RowCount = 0 then
-    RowCount := 1;
-  MaxRows := 8;
-  if RowCount > MaxRows then
-    RowCount := MaxRows;
-  MH := RowCount * RowH + 16;
-  // panel
-  FillRoundRect(Canvas, MX, MY, MenuW, MH, 12, P.Card);
-  StrokeRoundRect(Canvas, MX, MY, MenuW, MH, 12, P.CardBorder);
+  PanelW := 344;
+  X := FModelChipRect.Right - PanelW;
+  if X < SIDEBAR_W + 8 then
+    X := SIDEBAR_W + 8;
+  if X + PanelW > W - 8 then
+    X := W - 8 - PanelW;
+  Y := 54;
+  if Length(FModels) > 0 then
+    PanelH := 46 + Length(FModels) * 46 + 10 + 44
+  else
+    PanelH := 46 + 54 + 10 + 44;
+  if Y + PanelH > H - 20 then
+    PanelH := Max(120, H - 20 - Y);
 
+  R := Rct(X, Y, X + PanelW, Y + PanelH);
+  FillRoundRect(Canvas, R.Left, R.Top + 4, PanelW, PanelH, 14, MixColor(P.Bg, P.Shadow, 0.5));
+  FillRoundRect(Canvas, R.Left, R.Top, PanelW, PanelH, 14, P.Card);
+  StrokeRoundRect(Canvas, R.Left, R.Top, PanelW, PanelH, 14, P.CardBorder);
+
+  DrawTextAt(Canvas, R.Left + 16, R.Top + 13, '切换模型', P.TextFaint, 8.5, True);
+  Sub := IntToStr(Length(FModels)) + ' 个可用';
+  DrawTextAt(Canvas, R.Right - 16 - TextWidthOf(Canvas, Sub, 8, False), R.Top + 14, Sub, P.TextFaint, 8);
+
+  RowY := R.Top + 40;
+  Canvas.Clipping := True;
+  Canvas.ClipRect := Rct(R.Left + 6, R.Top + 36, R.Right - 6, R.Bottom - 44);
   if Length(FModels) = 0 then
   begin
-    R := Rct(MX + 6, MY + 8, MX + MenuW - 6, MY + 8 + RowH);
+    RowR := Rct(R.Left + 8, RowY, R.Right - 8, RowY + 46);
     if IsHover(hkModelItem, -1) then
-      FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Top + RowH - R.Top, 8, P.HoverItem);
-    Txt := '重新检测网关连接';
-    DrawTextAt(Canvas, R.Left + 12, R.Top + 10, Txt, P.Text, 9.5);
-    AddHit(hkModelItem, R, -1);
-    Exit;
-  end;
-
-  for I := 0 to RowCount - 1 do
+      FillRoundRect(Canvas, RowR.Left, RowR.Top, RowR.Right - RowR.Left, 44, 9, P.HoverItem);
+    DrawTextAt(Canvas, RowR.Left + 12, RowR.Top + 7, '重新检测网关连接', P.Text, 9.5, True);
+    DrawTextAt(Canvas, RowR.Left + 12, RowR.Top + 25, '没有缓存到模型列表，点击刷新', P.TextSub, 8);
+    AddHit(hkModelItem, RowR, -1);
+  end
+  else
   begin
-    M := FModels[I];
-    R := Rct(MX + 6, MY + 8 + I * RowH, MX + MenuW - 6, MY + 8 + I * RowH + RowH);
-    Sel := M.Id = FModel;
-    if IsHover(hkModelItem, I) or Sel then
-      FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top - 2, 8, P.HoverItem);
-    if Sel then
-      FillCircle(Canvas, R.Left + 10, R.Top + (RowH - 2 - 8) div 2, 8, P.Accent);
-    // badge
-    if M.Vision then
+    for I := 0 to High(FModels) do
     begin
-      Txt := '识图';
-      FillRoundRect(Canvas, R.Right - 52, R.Top + 9, 40, 20, 6, P.AccentSoft);
-      DrawTextAt(Canvas, R.Right - 52 + (40 - TextWidthOf(Canvas, Txt, 8, False)) div 2, R.Top + 12, Txt, P.Accent, 8, True);
-    end
-    else
-    begin
-      Txt := '文本';
-      FillRoundRect(Canvas, R.Right - 52, R.Top + 9, 40, 20, 6, MixColor(P.Card, P.Text, 0.08));
-      DrawTextAt(Canvas, R.Right - 52 + (40 - TextWidthOf(Canvas, Txt, 8, False)) div 2, R.Top + 12, Txt, P.TextSub, 8);
+      if RowY + 46 > R.Bottom - 48 then
+        Break;
+      Selected := (FModel <> '') and (FModels[I].Id = FModel);
+      RowR := Rct(R.Left + 8, RowY, R.Right - 8, RowY + 46);
+      if IsHover(hkModelItem, I) then
+        FillRoundRect(Canvas, RowR.Left, RowR.Top, RowR.Right - RowR.Left, 44, 9, P.HoverItem)
+      else if Selected then
+        FillRoundRect(Canvas, RowR.Left, RowR.Top, RowR.Right - RowR.Left, 44, 9, P.AccentSoft);
+      if Selected then
+        DrawCheckGlyph(Canvas, RowR.Left + 18, RowR.Top + 22, P.AccentInk);
+      Sub := ShortModelId(FModels[I].Id);
+      DrawTextAt(Canvas, RowR.Left + 34, RowR.Top + 7,
+        EllipsizeToWidth(Canvas, Sub, PanelW - 110, 9.5, Selected), P.Text, 9.5, Selected);
+      if FModels[I].Provider = 'local' then
+        Badge := '本地模型'
+      else
+        Badge := FModels[I].Provider;
+      if FModels[I].Vision then
+        Badge := Badge + ' · 支持识图';
+      DrawTextAt(Canvas, RowR.Left + 34, RowR.Top + 25,
+        EllipsizeToWidth(Canvas, Badge, PanelW - 110, 7.5, False), P.TextSub, 7.5);
+      if Selected then
+        DrawTextAt(Canvas, RowR.Right - 42, RowR.Top + 15, '当前', P.AccentInk, 8, True);
+      AddHit(hkModelItem, RowR, I);
+      Inc(RowY, 46);
     end;
-    Txt := EllipsizeToWidth(Canvas, M.Id, MenuW - 12 - 24 - 62, 9.5, Sel);
-    DrawTextAt(Canvas, R.Left + 20, R.Top + 10, Txt, P.Text, 9.5, Sel);
-    AddHit(hkModelItem, R, I);
   end;
+  Canvas.Clipping := False;
+
+  // footer: refresh
+  Canvas.Pen.Style := psSolid;
+  Canvas.Pen.Width := 1;
+  Canvas.Pen.Color := P.CardBorder;
+  Canvas.MoveTo(R.Left + 12, R.Bottom - 46);
+  Canvas.LineTo(R.Right - 12, R.Bottom - 46);
+  Canvas.Pen.Style := psClear;
+  RowR := Rct(R.Left + 8, R.Bottom - 42, R.Right - 8, R.Bottom - 6);
+  if IsHover(hkModelItem, -1) and (Length(FModels) > 0) then
+    FillRoundRect(Canvas, RowR.Left, RowR.Top, RowR.Right - RowR.Left, 36, 9, P.HoverItem);
+  DrawTextAt(Canvas, RowR.Left + 14, RowR.Top + 9, '刷新模型列表', P.AccentInk, 9);
+  AddHit(hkModelItem, RowR, -1);
 end;
 
 procedure TAgentChatForm.DrawToast(W, H: Integer);
 var
-  TW, TX, TY: Integer;
-  R: TRect;
   P: TPalette;
+  TW, BW, BH, X, Y: Integer;
+  R: TRect;
+  Txt: string;
 begin
   if FToastText = '' then
     Exit;
   P := FPal;
-  TW := TextWidthOf(Canvas, FToastText, 9.5, False) + 36;
-  TX := SIDEBAR_W + (W - SIDEBAR_W - SCROLLBAR_W - TW) div 2;
-  TY := H - FComposerH - 46;
-  R := Rct(TX, TY, TX + TW, TY + 36);
-  FillRoundRect(Canvas, R.Left, R.Top, TW, 36, 18, MixColor(P.Text, P.Bg, 0.08));
-  DrawTextAt(Canvas, R.Left + 18, R.Top + 9, FToastText, P.Bg, 9.5);
+  Txt := EllipsizeToWidth(Canvas, FToastText, Min(620, W - 120), 9, False);
+  SetCanvasFont(Canvas, 9, False, False, P.OverlayText);
+  TW := Canvas.TextWidth(Txt);
+  BW := TW + 36;
+  BH := 38;
+  X := (W - BW) div 2;
+  if X < 8 then
+    X := 8;
+  Y := FComposerTop - 12 - BH;
+  if Y < TOPBAR_H + 8 then
+    Y := TOPBAR_H + 8;
+  R := Rct(X, Y, X + BW, Y + BH);
+  FillRoundRect(Canvas, R.Left, R.Top + 2, BW, BH, 11, MixColor(P.Bg, P.Shadow, 0.55));
+  FillRoundRect(Canvas, R.Left, R.Top, BW, BH, 11, P.OverlayBg);
+  FillCircle(Canvas, R.Left + 12, R.Top + 15, 8, P.Accent);
+  DrawTextAt(Canvas, R.Left + 24, R.Top + 10, Txt, P.OverlayText, 9);
 end;
 
-{ --------------------------------------------------------------------------- }
-{ Actions                                                                     }
-{ --------------------------------------------------------------------------- }
-
-procedure TAgentChatForm.ClearAttachments;
+procedure TAgentChatForm.FormDropFilesEvt(Sender: TObject; const FileNames: array of String);
 var
+  Paths: TStringArray;
   I: Integer;
 begin
-  for I := 0 to FAttachments.Count - 1 do
-    TChatImage(FAttachments[I]).Free;
-  FAttachments.Clear;
+  SetLength(Paths, Length(FileNames));
+  for I := 0 to High(FileNames) do
+    Paths[I] := FileNames[I];
+  if Length(Paths) > 0 then
+    AddPathsAsAttachments(Paths);
 end;
 
-procedure TAgentChatForm.RemoveAttachment(AIndex: Integer);
+procedure TAgentChatForm.AddPathsAsAttachments(const APaths: TStringArray);
+var
+  I, AddedFiles, AddedImages, Rejected: Integer;
+  Path, Ext, Reason, Unsup, Msg: string;
+  Img: TChatImage;
+  F: TChatFile;
 begin
-  if (AIndex < 0) or (AIndex >= FAttachments.Count) then
+  if FStreaming then
+  begin
+    ShowToast('正在生成回答，请先停止或等待完成');
     Exit;
-  TChatImage(FAttachments[AIndex]).Free;
-  FAttachments.Delete(AIndex);
+  end;
+  AddedFiles := 0;
+  AddedImages := 0;
+  Rejected := 0;
+  Reason := '';
+  Unsup := '';
+  for I := 0 to High(APaths) do
+  begin
+    Path := Trim(APaths[I]);
+    if Path = '' then
+      Continue;
+    if DirectoryExists(Path) then
+    begin
+      Inc(Rejected);
+      if Reason = '' then
+        Reason := '拖入的是文件夹，请选择具体文件';
+      Continue;
+    end;
+    if not FileExists(Path) then
+    begin
+      Inc(Rejected);
+      if Reason = '' then
+        Reason := '找不到文件：' + ExtractFileName(Path);
+      Continue;
+    end;
+    if IsImageFileName(Path) then
+    begin
+      if FImages.Count >= MAX_ATTACH_IMAGES then
+      begin
+        Inc(Rejected);
+        if Reason = '' then
+          Reason := '一次最多附加 ' + IntToStr(MAX_ATTACH_IMAGES) + ' 张图片';
+        Continue;
+      end;
+      try
+        Img := ImageFromFile(Path);
+        FImages.Add(Img);
+        Inc(AddedImages);
+      except
+        on E: Exception do
+        begin
+          Inc(Rejected);
+          if Reason = '' then
+            Reason := ExtractFileName(Path) + ' 无法读取：' + Copy(E.Message, 1, 36);
+        end;
+      end;
+      Continue;
+    end;
+    if IsSupportedTextName(Path) then
+    begin
+      Ext := LowerCase(ExtractFileExt(Path));
+      if FFiles.Count >= MAX_ATTACH_FILES then
+      begin
+        Inc(Rejected);
+        if Reason = '' then
+          Reason := '一次最多附加 ' + IntToStr(MAX_ATTACH_FILES) + ' 个文件';
+        Continue;
+      end;
+      try
+        F := ReadChatFile(Path);
+        if FileAttachChars + Utf8Length(F.Content) > MAX_TOTAL_FILE_CHARS then
+        begin
+          F.Free;
+          Inc(Rejected);
+          if Reason = '' then
+            Reason := '附件文本总量超过上限，请减少文件数量';
+          Continue;
+        end;
+        FFiles.Add(F);
+        Inc(AddedFiles);
+      except
+        on E: Exception do
+        begin
+          Inc(Rejected);
+          if Reason = '' then
+            Reason := E.Message;
+        end;
+      end;
+      Continue;
+    end;
+    // unsupported type: collect up to four extension badges for one clear summary
+    Inc(Rejected);
+    Ext := LowerCase(ExtractFileExt(Path));
+    if Ext = '' then
+      Ext := '无扩展名';
+    if Pos(Ext, Unsup) = 0 then
+    begin
+      if Unsup <> '' then
+        Unsup := Unsup + '、';
+      Unsup := Unsup + Ext;
+    end;
+    if Reason = '' then
+      Reason := '不支持的文件类型：' + Ext + '（' + ExtractFileName(Path) + '）';
+  end;
+
+  // Keep lists/layout coherent even when nothing was accepted.
   UpdateComposerLayout;
+  UpdatePlaceholder;
+  FNeedChatLayout := True;
   Invalidate;
+  MemoInput.SetFocus;
+
+  if (AddedFiles = 0) and (AddedImages = 0) then
+  begin
+    if Rejected > 0 then
+      ShowToast(Reason)
+    else
+      ShowToast('没有可添加的文件');
+    Exit;
+  end;
+  Msg := '';
+  if AddedFiles > 0 then
+    Msg := '已添加 ' + IntToStr(AddedFiles) + ' 个文件';
+  if AddedImages > 0 then
+  begin
+    if Msg <> '' then
+      Msg := Msg + '、';
+    Msg := Msg + IntToStr(AddedImages) + ' 张图片';
+  end;
+  if Rejected > 0 then
+  begin
+    if Unsup <> '' then
+      Msg := Msg + '，已忽略 ' + IntToStr(Rejected) + ' 个不支持的文件（' + Unsup + '）'
+    else
+      Msg := Msg + '，已忽略 ' + IntToStr(Rejected) + ' 个（' + Reason + '）';
+  end;
+  if (AddedImages > 0) and (Length(FModels) > 0) and (not HasVision(FModel)) then
+    Msg := Msg + '；当前模型不支持识图，发送前请切换视觉模型';
+  ShowToast(Msg);
+end;
+
+procedure TAgentChatForm.DoAttachFiles;
+var
+  Paths: TStringArray;
+  I: Integer;
+begin
+  if FStreaming then
+  begin
+    ShowToast('正在生成回答，请先停止或等待完成');
+    Exit;
+  end;
+  OpenDialogFile.FileName := '';
+  OpenDialogFile.Files.Clear;
+  OpenDialogFile.Title := '添加文件到对话';
+  if OpenDialogFile.Execute then
+  begin
+    SetLength(Paths, 0);
+    if OpenDialogFile.Files.Count > 0 then
+    begin
+      SetLength(Paths, OpenDialogFile.Files.Count);
+      for I := 0 to OpenDialogFile.Files.Count - 1 do
+        Paths[I] := OpenDialogFile.Files[I];
+    end
+    else if OpenDialogFile.FileName <> '' then
+    begin
+      SetLength(Paths, 1);
+      Paths[0] := OpenDialogFile.FileName;
+    end;
+    if Length(Paths) > 0 then
+      AddPathsAsAttachments(Paths);
+  end;
 end;
 
 procedure TAgentChatForm.DoAttachImages;
 var
+  Paths: TStringArray;
   I: Integer;
-  Img: TChatImage;
-  Err: string;
 begin
   if FStreaming then
-    Exit;
-  OpenDialogImage.FileName := '';
-  if not OpenDialogImage.Execute then
-    Exit;
-  Err := '';
-  for I := 0 to OpenDialogImage.Files.Count - 1 do
   begin
-    if FAttachments.Count >= 4 then
-    begin
-      Err := '最多附加 4 张图片';
-      Break;
-    end;
-    try
-      Img := ImageFromFile(OpenDialogImage.Files[I]);
-      FAttachments.Add(Img);
-    except
-      on E: Exception do
-        Err := E.Message;
-    end;
+    ShowToast('正在生成回答，请先停止或等待完成');
+    Exit;
   end;
-  UpdateComposerLayout;
-  Invalidate;
-  if Err <> '' then
-    ShowToast(Err);
+  OpenDialogImage.FileName := '';
+  OpenDialogImage.Files.Clear;
+  OpenDialogImage.Title := '选择图片';
+  if OpenDialogImage.Execute then
+  begin
+    SetLength(Paths, 0);
+    if OpenDialogImage.Files.Count > 0 then
+    begin
+      SetLength(Paths, OpenDialogImage.Files.Count);
+      for I := 0 to OpenDialogImage.Files.Count - 1 do
+        Paths[I] := OpenDialogImage.Files[I];
+    end
+    else if OpenDialogImage.FileName <> '' then
+    begin
+      SetLength(Paths, 1);
+      Paths[0] := OpenDialogImage.FileName;
+    end;
+    if Length(Paths) > 0 then
+      AddPathsAsAttachments(Paths);
+  end;
 end;
 
 procedure TAgentChatForm.DoPasteClipboardImage;
@@ -2626,10 +3720,18 @@ var
   Img: TChatImage;
 begin
   if FStreaming then
-    Exit;
-  if FAttachments.Count >= 4 then
   begin
-    ShowToast('最多附加 4 张图片');
+    ShowToast('正在生成回答，请先停止或等待完成');
+    Exit;
+  end;
+  if FImages.Count >= MAX_ATTACH_IMAGES then
+  begin
+    ShowToast('最多附加 ' + IntToStr(MAX_ATTACH_IMAGES) + ' 张图片');
+    Exit;
+  end;
+  if not Clipboard.HasFormat(CF_Picture) then
+  begin
+    ShowToast('剪贴板里没有图片');
     Exit;
   end;
   Pic := TPicture.Create;
@@ -2637,46 +3739,75 @@ begin
     try
       Pic.LoadFromClipboardFormat(CF_Picture);
       if (Pic.Graphic = nil) or Pic.Graphic.Empty then
+      begin
+        ShowToast('剪贴板里的图片无法读取');
         Exit;
+      end;
       Img := ImageFromBitmap(Pic.Bitmap, '粘贴图片.png');
-      FAttachments.Add(Img);
+      FImages.Add(Img);
       UpdateComposerLayout;
+      UpdatePlaceholder;
       Invalidate;
-      ShowToast('已从剪贴板添加图片');
+      MemoInput.SetFocus;
+      if (Length(FModels) > 0) and (not HasVision(FModel)) then
+        ShowToast('已添加剪贴板图片；当前模型不支持识图，发送前请切换视觉模型')
+      else
+        ShowToast('已添加剪贴板图片');
     except
       on E: Exception do
-        ShowToast('剪贴板图片读取失败：' + E.Message);
+        ShowToast('剪贴板图片读取失败：' + Copy(E.Message, 1, 44));
     end;
   finally
     Pic.Free;
   end;
 end;
 
-procedure TAgentChatForm.DoSuggestion(AIndex: Integer);
+procedure TAgentChatForm.RemoveImageAttachment(AIndex: Integer);
 begin
-  case AIndex of
-    0:
-      begin
-        MemoInput.Text := '请解释一下这段代码的作用，并指出可以改进的地方：' + #10;
-        MemoInput.SelStart := Length(MemoInput.Text);
-        MemoInput.SetFocus;
-        UpdatePlaceholder;
-        UpdateComposerLayout;
-        Invalidate;
-      end;
-    1: DoAttachImages;
-    2:
-      begin
-        MemoInput.Text := '请帮我写一个正则表达式，需求如下：';
-        MemoInput.SelStart := Length(MemoInput.Text);
-        MemoInput.SetFocus;
-        UpdatePlaceholder;
-        UpdateComposerLayout;
-        Invalidate;
-      end;
-    3: DoOpenModelCenter;
-  end;
+  if (AIndex < 0) or (AIndex >= FImages.Count) or FStreaming then
+    Exit;
+  TChatImage(FImages[AIndex]).Free;
+  FImages.Delete(AIndex);
+  UpdateComposerLayout;
+  Invalidate;
 end;
+
+procedure TAgentChatForm.RemoveFileAttachment(AIndex: Integer);
+begin
+  if (AIndex < 0) or (AIndex >= FFiles.Count) or FStreaming then
+    Exit;
+  TChatFile(FFiles[AIndex]).Free;
+  FFiles.Delete(AIndex);
+  UpdateComposerLayout;
+  Invalidate;
+end;
+
+procedure TAgentChatForm.ClearAttachments;
+var
+  I: Integer;
+begin
+  for I := 0 to FImages.Count - 1 do
+    TChatImage(FImages[I]).Free;
+  FImages.Clear;
+  for I := 0 to FFiles.Count - 1 do
+    TChatFile(FFiles[I]).Free;
+  FFiles.Clear;
+  SetLength(FAttachLayout, 0);
+  FAttachAreaH := 0;
+end;
+
+function TAgentChatForm.FileAttachChars: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to FFiles.Count - 1 do
+    Inc(Result, Utf8Length(TChatFile(FFiles[I]).Content));
+end;
+
+{ --------------------------------------------------------------------------- }
+{ Session actions                                                             }
+{ --------------------------------------------------------------------------- }
 
 procedure TAgentChatForm.DoNewChat;
 begin
@@ -2686,14 +3817,14 @@ begin
     Exit;
   end;
   FCurrent := nil;
-  FSessionScroll := 0;
-  ClearAttachments;
-  MemoInput.Clear;
   FModelMenuOpen := False;
   FStickBottom := True;
+  FSnapScroll := True;
+  FUnseenAway := False;
+  FScrollY := 0;
+  FScrollTarget := 0;
+  FScrollAnimating := False;
   FNeedChatLayout := True;
-  UpdatePlaceholder;
-  UpdateComposerLayout;
   Invalidate;
   MemoInput.SetFocus;
 end;
@@ -2708,12 +3839,11 @@ begin
   if (AIndex < 0) or (AIndex >= FSessions.Count) then
     Exit;
   FCurrent := TChatSession(FSessions[AIndex]);
-  ClearAttachments;
   FModelMenuOpen := False;
   FStickBottom := True;
+  FSnapScroll := True;
+  FUnseenAway := False;
   FNeedChatLayout := True;
-  UpdatePlaceholder;
-  UpdateComposerLayout;
   Invalidate;
 end;
 
@@ -2734,6 +3864,7 @@ begin
   begin
     FCurrent := nil;
     FNeedChatLayout := True;
+    FSnapScroll := True;
   end;
   FSessions.Delete(AIndex);
   S.Free;
@@ -2741,10 +3872,265 @@ begin
   begin
     FCurrent := TChatSession(FSessions[0]);
     FNeedChatLayout := True;
+    FSnapScroll := True;
   end;
+  RebuildVisibleSessions;
   ShowToast('会话已删除');
   Invalidate;
 end;
+
+procedure TAgentChatForm.DoSuggestion(AIndex: Integer);
+begin
+  case AIndex of
+    0:
+      begin
+        MemoInput.Text := '请逐段解释下面这段代码的作用，并指出潜在问题：';
+        MemoInput.SetFocus;
+        MemoInput.SelStart := Length(MemoInput.Text);
+        UpdatePlaceholder;
+        UpdateComposerLayout;
+        Invalidate;
+      end;
+    1: DoAttachFiles;
+    2: DoAttachImages;
+    3: DoOpenModelCenter;
+  end;
+end;
+
+{ --------------------------------------------------------------------------- }
+{ Sending / streaming                                                         }
+{ --------------------------------------------------------------------------- }
+
+procedure TAgentChatForm.DoSend;
+var
+  Prompt: string;
+  S: TChatSession;
+  Msg: TChatMessage;
+  FirstName: string;
+begin
+  if FStreaming then
+    Exit;
+  if FBootRunning then
+  begin
+    ShowToast('正在自动准备运行环境，请稍候再发送');
+    Exit;
+  end;
+  Prompt := Trim(MemoInput.Text);
+  if (Prompt = '') and (FImages.Count = 0) and (FFiles.Count = 0) then
+    Exit;
+  if FConnState = csOffline then
+  begin
+    if (not FDemoMode) and FSettings.AutoStart and IsLocalBaseURL(FSettings.BaseURL) and (not FBootFailed) then
+    begin
+      ShowToast('正在自动启动 Z-AgentHub 运行时，请稍候再发送');
+      StartBootstrap;
+    end
+    else
+      ShowToast('网关未连接，请在“设置”中检查网关地址或开启自动启动');
+    Exit;
+  end;
+  if FModel = '' then
+  begin
+    RefreshModels(False);
+    if FModel = '' then
+    begin
+      ShowToast('没有可用模型，请检查网关或设置');
+      Exit;
+    end;
+  end;
+  if (FImages.Count > 0) and (Length(FModels) > 0) and (not HasVision(FModel)) then
+  begin
+    ShowToast('当前模型不支持识图，请在顶部切换到带“识图”标记的模型');
+    Exit;
+  end;
+
+  if FCurrent = nil then
+  begin
+    S := TChatSession.Create;
+    FSessions.Insert(0, S);
+    FCurrent := S;
+    FSessionScroll := 0;
+  end;
+  Msg := FCurrent.AddMessage(crUser);
+  Msg.Text := Prompt;
+  while FImages.Count > 0 do
+  begin
+    Msg.AddImage(TChatImage(FImages[0]));
+    FImages.Delete(0);
+  end;
+  while FFiles.Count > 0 do
+  begin
+    Msg.AddFile(TChatFile(FFiles[0]));
+    FFiles.Delete(0);
+  end;
+  SetLength(FAttachLayout, 0);
+  FAttachAreaH := 0;
+  FirstName := '';
+  if Msg.FileCount > 0 then
+    FirstName := Msg.Files[0].Name;
+  if (FCurrent.Title = '新对话') or (FCurrent.MessageCount = 1) then
+    FCurrent.Title := MakeSessionTitleEx(Prompt, Msg.ImageCount > 0, Msg.FileCount > 0, FirstName);
+  SaveSession(FCurrent);
+  RebuildVisibleSessions;
+
+  MemoInput.Clear;
+  FModelMenuOpen := False;
+  FStickBottom := True;
+  FUnseenAway := False;
+  FSnapScroll := False;
+  UpdatePlaceholder;
+  UpdateComposerLayout;
+  StartAssistantReply;
+end;
+
+procedure TAgentChatForm.StartAssistantReply;
+var
+  Body: string;
+begin
+  if FCurrent = nil then
+    Exit;
+  FStreamMsg := FCurrent.AddMessage(crAssistant);
+  FStreamMsg.Model := FModel;
+  FStreaming := True;
+  FModelMenuOpen := False;
+  FStickBottom := True;
+  FUnseenAway := False;
+  FAnimTick := 0;
+  TimerAnim.Enabled := True;
+  FNeedChatLayout := True;
+
+  Body := BuildChatRequestJSON(FCurrent, FSettings.SystemPrompt, FModel, FSettings.HistoryLimit,
+    True, FSettings.AgentMode, 8);
+  FRequest := TChatRequest.Create(ChatEndpoint(FSettings.BaseURL), FSettings.ApiKey, Body,
+    FSettings.TimeoutSec, @HandleRequestDelta, @HandleRequestDone);
+  FRequest.Start;
+  Invalidate;
+end;
+
+procedure TAgentChatForm.DoRegenerateLast;
+var
+  Last, PrevUser: TChatMessage;
+  I: Integer;
+begin
+  if FStreaming or (FCurrent = nil) or (FCurrent.MessageCount = 0) then
+    Exit;
+  Last := FCurrent.Messages[FCurrent.MessageCount - 1];
+  if Last.Role <> crAssistant then
+    Exit;
+  if (FConnState = csOffline) and (not FDemoMode) then
+  begin
+    ShowToast('网关未连接，无法重新生成');
+    Exit;
+  end;
+  if FModel = '' then
+  begin
+    RefreshModels(False);
+    if FModel = '' then
+    begin
+      ShowToast('没有可用模型');
+      Exit;
+    end;
+  end;
+  PrevUser := nil;
+  for I := FCurrent.MessageCount - 2 downto 0 do
+    if FCurrent.Messages[I].Role = crUser then
+    begin
+      PrevUser := FCurrent.Messages[I];
+      Break;
+    end;
+  if (PrevUser <> nil) and (PrevUser.ImageCount > 0) and (Length(FModels) > 0) and
+    (not HasVision(FModel)) then
+  begin
+    ShowToast('当前模型不支持识图，请先切换到带“识图”标记的模型');
+    Exit;
+  end;
+  FCurrent.RemoveMessage(FCurrent.MessageCount - 1);
+  SaveSession(FCurrent);
+  FStickBottom := True;
+  FSnapScroll := False;
+  FNeedChatLayout := True;
+  StartAssistantReply;
+end;
+
+procedure TAgentChatForm.DoStop;
+begin
+  if (not FStreaming) or (FRequest = nil) then
+    Exit;
+  FRequest.RequestCancel;
+  ShowToast('正在停止生成…');
+end;
+
+procedure TAgentChatForm.HandleRequestDelta(const ADelta: string);
+begin
+  if not FStreaming then
+    Exit;
+  if FStreamMsg <> nil then
+  begin
+    FStreamMsg.Text := FStreamMsg.Text + ADelta;
+    FNeedChatLayout := True;
+    if not FStickBottom then
+      FUnseenAway := True;
+    TimerAnim.Enabled := True;
+    Invalidate;
+  end;
+end;
+
+procedure TAgentChatForm.HandleRequestDone(const AFullText, AError: string; ACancelled: Boolean);
+begin
+  FStreaming := False;
+  FRequest := nil;
+  if FStreamMsg <> nil then
+  begin
+    if ACancelled then
+    begin
+      if Trim(AFullText) = '' then
+        FStreamMsg.Text := '（已停止生成）'
+      else
+        FStreamMsg.Text := AFullText + #10 + #10 + '（已停止生成）';
+    end
+    else if AError <> '' then
+    begin
+      FStreamMsg.IsError := True;
+      if Trim(AFullText) <> '' then
+        FStreamMsg.Text := AFullText
+      else
+        FStreamMsg.Text := AError;
+    end
+    else
+      FStreamMsg.Text := AFullText;
+    if FStreamMsg.Text = '' then
+      FStreamMsg.Text := '（模型返回了空内容）';
+  end;
+  FStreamMsg := nil;
+  if FCurrent <> nil then
+    SaveSession(FCurrent);
+  FNeedChatLayout := True;
+  if FStickBottom then
+    FSnapScroll := False;
+  TimerAnim.Enabled := True;
+  Invalidate;
+end;
+
+procedure TAgentChatForm.CopyAnswer(AMsgIndex: Integer);
+var
+  S: string;
+begin
+  if (FCurrent = nil) or (AMsgIndex < 0) or (AMsgIndex >= FCurrent.MessageCount) then
+    Exit;
+  S := FCurrent.Messages[AMsgIndex].Text;
+  Clipboard.AsText := S;
+  ShowToast('已复制回答');
+end;
+
+procedure TAgentChatForm.CopyCode(const ACode: string);
+begin
+  Clipboard.AsText := ACode;
+  ShowToast('已复制代码块');
+end;
+
+{ --------------------------------------------------------------------------- }
+{ Models / settings / bootstrap (same runtime contract as v2.0)              }
+{ --------------------------------------------------------------------------- }
 
 procedure TAgentChatForm.RefreshLocalCount;
 var
@@ -2972,14 +4358,12 @@ begin
     Exit(FModel);
   if (FModel <> '') and (ModelIndexById(FModel) >= 0) then
     Exit(FModel);
-  // prefer built-in local models so the app works out of the box without cloud keys
   for I := 0 to High(FModels) do
     if (Pos('local/', FModels[I].Id) = 1) and FModels[I].Vision then
       Exit(FModels[I].Id);
   for I := 0 to High(FModels) do
     if Pos('local/', FModels[I].Id) = 1 then
       Exit(FModels[I].Id);
-  // otherwise a vision capable model so image questions work out of the box
   for I := 0 to High(FModels) do
     if FModels[I].Vision then
       Exit(FModels[I].Id);
@@ -2993,7 +4377,6 @@ var
   Err: string;
   Ok: Boolean;
 begin
-  FConnState := csUnknown;
   Ok := FetchModels(FSettings.BaseURL, FSettings.ApiKey, Models, Err);
   if Ok then
   begin
@@ -3027,155 +4410,9 @@ begin
     Exit;
   SetModel(FModels[AIndex].Id);
   if FModels[AIndex].Vision then
-    ShowToast('已切换模型：' + FModels[AIndex].Id + '（支持识图）')
+    ShowToast('已切换模型：' + ShortModelId(FModels[AIndex].Id) + '（支持识图）')
   else
-    ShowToast('已切换模型：' + FModels[AIndex].Id + '（纯文本）');
-end;
-
-procedure TAgentChatForm.DoSend;
-var
-  Prompt: string;
-  S: TChatSession;
-  Msg: TChatMessage;
-  I: Integer;
-  Body: string;
-begin
-  if FStreaming then
-    Exit;
-  if FBootRunning then
-  begin
-    ShowToast('正在自动准备运行环境，请稍候再发送');
-    Exit;
-  end;
-  Prompt := Trim(MemoInput.Text);
-  if (Prompt = '') and (FAttachments.Count = 0) then
-    Exit;
-  if FConnState = csOffline then
-  begin
-    if (not FDemoMode) and FSettings.AutoStart and IsLocalBaseURL(FSettings.BaseURL) and (not FBootFailed) then
-    begin
-      ShowToast('正在自动启动 Z-AgentHub 运行时，请稍候再发送');
-      StartBootstrap;
-    end
-    else
-      ShowToast('网关未连接，请在“设置”中检查网关地址或开启自动启动');
-    Exit;
-  end;
-  if FModel = '' then
-  begin
-    RefreshModels(False);
-    if FModel = '' then
-    begin
-      ShowToast('没有可用模型，请检查网关或设置');
-      Exit;
-    end;
-  end;
-  if (FAttachments.Count > 0) and (Length(FModels) > 0) and (not HasVision(FModel)) then
-  begin
-    ShowToast('当前模型不支持识图，请在顶部切换到带“识图”标记的模型');
-    Exit;
-  end;
-
-  if FCurrent = nil then
-  begin
-    S := TChatSession.Create;
-    FSessions.Insert(0, S);
-    FCurrent := S;
-    FSessionScroll := 0;
-  end;
-  Msg := FCurrent.AddMessage(crUser);
-  Msg.Text := Prompt;
-  for I := 0 to FAttachments.Count - 1 do
-    Msg.AddImage(TChatImage(FAttachments[I]));
-  FAttachments.Clear;
-  if (FCurrent.Title = '新对话') or (FCurrent.MessageCount = 1) then
-    FCurrent.Title := MakeSessionTitle(Prompt, Msg.ImageCount > 0);
-  SaveSession(FCurrent);
-
-  // assistant placeholder
-  FStreamMsg := FCurrent.AddMessage(crAssistant);
-  FStreamMsg.Model := FModel;
-  FStreaming := True;
-  FModelMenuOpen := False;
-  MemoInput.Clear;
-  UpdatePlaceholder;
-  UpdateComposerLayout;
-  FStickBottom := True;
-  FNeedChatLayout := True;
-  FAnimTick := 0;
-  TimerAnim.Enabled := True;
-
-  Body := BuildChatRequestJSON(FCurrent, FSettings.SystemPrompt, FModel, FSettings.HistoryLimit,
-    True, FSettings.AgentMode, 8);
-  FRequest := TChatRequest.Create(ChatEndpoint(FSettings.BaseURL), FSettings.ApiKey, Body,
-    FSettings.TimeoutSec, @HandleRequestDelta, @HandleRequestDone);
-  FRequest.Start;
-  Invalidate;
-end;
-
-procedure TAgentChatForm.DoStop;
-begin
-  if (not FStreaming) or (FRequest = nil) then
-    Exit;
-  FRequest.RequestCancel;
-  ShowToast('正在停止生成…');
-end;
-
-procedure TAgentChatForm.HandleRequestDelta(const ADelta: string);
-begin
-  if not FStreaming then
-    Exit;
-  if FStreamMsg <> nil then
-  begin
-    FStreamMsg.Text := FStreamMsg.Text + ADelta;
-    FNeedChatLayout := True;
-    Invalidate;
-  end;
-end;
-
-procedure TAgentChatForm.HandleRequestDone(const AFullText, AError: string; ACancelled: Boolean);
-begin
-  FStreaming := False;
-  FRequest := nil;
-  TimerAnim.Enabled := False;
-  if FStreamMsg <> nil then
-  begin
-    if ACancelled then
-    begin
-      if Trim(AFullText) = '' then
-        FStreamMsg.Text := '（已停止生成）'
-      else
-        FStreamMsg.Text := AFullText + #10 + #10 + '（已停止生成）';
-    end
-    else if AError <> '' then
-    begin
-      FStreamMsg.IsError := True;
-      if Trim(AFullText) <> '' then
-        FStreamMsg.Text := AFullText
-      else
-        FStreamMsg.Text := AError;
-    end
-    else
-      FStreamMsg.Text := AFullText;
-    if FStreamMsg.Text = '' then
-      FStreamMsg.Text := '（模型返回了空内容）';
-  end;
-  if FCurrent <> nil then
-    SaveSession(FCurrent);
-  FStreamMsg := nil;
-  FNeedChatLayout := True;
-  Invalidate;
-end;
-
-procedure TAgentChatForm.CopyAnswer(AMsgIndex: Integer);
-var
-  S: string;
-begin
-  if (FCurrent = nil) or (AMsgIndex < 0) or (AMsgIndex >= FCurrent.MessageCount) then
-    Exit;
-  S := FCurrent.Messages[AMsgIndex].Text;
-  Clipboard.AsText := S;
-  ShowToast('已复制回答');
+    ShowToast('已切换模型：' + ShortModelId(FModels[AIndex].Id) + '（纯文本）');
 end;
 
 { --------------------------------------------------------------------------- }
@@ -3187,38 +4424,54 @@ var
   PNG: TPortableNetworkGraphic;
   MS: TMemoryStream;
   Data: TBytes;
-  R: TRect;
 begin
   PNG := TPortableNetworkGraphic.Create;
   MS := TMemoryStream.Create;
   try
-    PNG.SetSize(480, 300);
-    PNG.Canvas.Brush.Color := RGBToColor(238, 244, 255);
-    PNG.Canvas.FillRect(0, 0, 480, 300);
-    PNG.Canvas.Brush.Color := RGBToColor(47, 111, 238);
-    PNG.Canvas.FillRect(0, 0, 480, 56);
+    PNG.SetSize(480, 280);
+    PNG.Canvas.Brush.Color := RGBToColor(246, 245, 241);
+    PNG.Canvas.FillRect(0, 0, 480, 280);
+    PNG.Canvas.Brush.Color := RGBToColor(15, 118, 110);
+    PNG.Canvas.FillRect(0, 0, 480, 48);
     PNG.Canvas.Font.Name := 'Microsoft YaHei UI';
-    PNG.Canvas.Font.Height := -20;
+    PNG.Canvas.Font.Height := -18;
     PNG.Canvas.Font.Color := clWhite;
-    PNG.Canvas.TextOut(20, 14, 'Z-AgentChat 识图演示');
+    PNG.Canvas.TextOut(18, 12, 'Z-AgentChat · 网关链路示意');
+    // three boxes
     PNG.Canvas.Brush.Color := clWhite;
-    PNG.Canvas.Pen.Color := RGBToColor(207, 220, 240);
-    PNG.Canvas.RoundRect(20, 76, 460, 276, 18, 18);
-    PNG.Canvas.Font.Height := -22;
-    PNG.Canvas.Font.Color := RGBToColor(27, 36, 54);
-    PNG.Canvas.TextOut(40, 100, '图片里的文字：桌面演示');
+    PNG.Canvas.Pen.Color := RGBToColor(200, 212, 209);
+    PNG.Canvas.Pen.Width := 2;
+    PNG.Canvas.RoundRect(18, 92, 146, 196, 12, 12);
+    PNG.Canvas.RoundRect(176, 92, 304, 196, 12, 12);
+    PNG.Canvas.RoundRect(334, 92, 462, 196, 12, 12);
     PNG.Canvas.Font.Height := -16;
-    PNG.Canvas.Font.Color := RGBToColor(104, 118, 141);
-    PNG.Canvas.TextOut(40, 142, '42 · 本地网关 · 多模态对话');
-    PNG.Canvas.Brush.Color := RGBToColor(47, 111, 238);
-    PNG.Canvas.FillRect(40, 188, 200, 212);
-    PNG.Canvas.Brush.Color := RGBToColor(120, 170, 255);
-    PNG.Canvas.FillRect(210, 188, 440, 212);
+    PNG.Canvas.Font.Color := RGBToColor(30, 36, 39);
+    PNG.Canvas.TextOut(34, 118, '桌面客户端');
+    PNG.Canvas.TextOut(196, 112, 'Z-AgentHub');
+    PNG.Canvas.TextOut(198, 136, '网关');
+    PNG.Canvas.TextOut(348, 118, '本地 / 云端');
+    PNG.Canvas.Font.Height := -13;
+    PNG.Canvas.Font.Color := RGBToColor(94, 104, 109);
+    PNG.Canvas.TextOut(38, 146, 'Lazarus · LCL');
+    PNG.Canvas.TextOut(382, 146, 'GGUF · API');
+    // arrows
+    PNG.Canvas.Pen.Color := RGBToColor(15, 118, 110);
+    PNG.Canvas.Pen.Width := 3;
+    PNG.Canvas.Line(148, 144, 172, 144);
+    PNG.Canvas.Line(306, 144, 330, 144);
+    PNG.Canvas.Brush.Color := RGBToColor(15, 118, 110);
+    PNG.Canvas.Line(172, 144, 164, 139);
+    PNG.Canvas.Line(172, 144, 164, 149);
+    PNG.Canvas.Line(330, 144, 322, 139);
+    PNG.Canvas.Line(330, 144, 322, 149);
+    PNG.Canvas.Font.Height := -14;
+    PNG.Canvas.Font.Color := RGBToColor(94, 104, 109);
+    PNG.Canvas.TextOut(142, 226, '拖入代码文件 · 粘贴截图 · 流式回答');
     PNG.SaveToStream(MS);
     SetLength(Data, MS.Size);
     if MS.Size > 0 then
       Move(MS.Memory^, Data[0], MS.Size);
-    Result := TChatImage.Create('image/png', 'demo.png', DataURLFromBytes('image/png', Data));
+    Result := TChatImage.Create('image/png', 'gateway_demo.png', DataURLFromBytes('image/png', Data));
   finally
     MS.Free;
     PNG.Free;
@@ -3230,88 +4483,69 @@ var
   S: TChatSession;
   M: TChatMessage;
   Demo: TChatSession;
-
+  F: TChatFile;
 begin
   FSessions.Clear;
-  // sidebar demo entries
-  Demo := nil;
   S := TChatSession.Create;
   S.Title := 'Z-AgentHub 网关接入说明';
-  S.CreatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 160);
-  S.UpdatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 160);
-  M := S.AddMessage(crUser); M.Text := '网关地址是什么？';
-  M := S.AddMessage(crAssistant); M.Text := '默认走本机中转网关 http://127.0.0.1:19100。';
+  S.CreatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 86400);
+  S.UpdatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 86400);
+  M := S.AddMessage(crUser); M.Text := '网关地址是什么？'; M.TimeText := '09:12';
+  M := S.AddMessage(crAssistant); M.Text := '默认走本机中转网关 http://127.0.0.1:19100，内置运行时会自动拉起它。'; M.TimeText := '09:12';
   FSessions.Add(S);
   S := TChatSession.Create;
   S.Title := 'Pascal 代码风格检查';
-  S.CreatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 420);
-  S.UpdatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 420);
-  M := S.AddMessage(crUser); M.Text := '帮我看看这段 Pascal 代码';
-  M := S.AddMessage(crAssistant); M.Text := '整体没问题，建议把全局变量收进类里。';
+  S.CreatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 172800);
+  S.UpdatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 172800);
+  M := S.AddMessage(crUser); M.Text := '帮我看看这段 Pascal 代码'; M.TimeText := '昨天';
+  M := S.AddMessage(crAssistant); M.Text := '整体没问题，建议把全局变量收进类里。'; M.TimeText := '昨天';
   FSessions.Add(S);
   S := TChatSession.Create;
   S.Title := '周报要点整理';
-  S.CreatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 1500);
-  S.UpdatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 1500);
-  M := S.AddMessage(crUser); M.Text := '把这几条工作整理成周报';
-  M := S.AddMessage(crAssistant); M.Text := '好的，已按完成项、进行中、风险点整理。';
+  S.CreatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 200000);
+  S.UpdatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 200000);
+  M := S.AddMessage(crUser); M.Text := '把这几条工作整理成周报'; M.TimeText := '周二';
+  M := S.AddMessage(crAssistant); M.Text := '好的，已按完成项、进行中、风险点整理。'; M.TimeText := '周二';
   FSessions.Add(S);
   S := TChatSession.Create;
   S.Title := '中英互译小练习';
-  S.CreatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 2900);
-  S.UpdatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 2900);
-  M := S.AddMessage(crUser); M.Text := '翻译：practice makes perfect';
-  M := S.AddMessage(crAssistant); M.Text := '熟能生巧。';
+  S.CreatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 300000);
+  S.UpdatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 300000);
+  M := S.AddMessage(crUser); M.Text := '翻译：practice makes perfect'; M.TimeText := '周一';
+  M := S.AddMessage(crAssistant); M.Text := '熟能生巧。'; M.TimeText := '周一';
   FSessions.Add(S);
 
-  // current demo conversation
   Demo := TChatSession.Create;
-  Demo.Title := '图片识别与网关接入';
-  Demo.CreatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 6);
+  Demo.Title := '文件与截图分析';
+  Demo.CreatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 60);
   Demo.UpdatedAt := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now - 1);
 
   M := Demo.AddMessage(crUser);
-  M.TimeText := FormatDateTime('hh:nn', Now - 5);
-  M.Text := '帮我看看这张图里写了什么，顺便说说这个界面是什么风格。';
+  M.TimeText := FormatDateTime('hh:nn', Now - 6);
+  M.Text := '帮我读一下 sample.py，并解释这张架构图里的网关链路。';
   M.AddImage(MakeDemoImage);
+  F := TChatFile.Create('sample.py', '.py', 'python',
+    'import requests' + #10 + 'resp = requests.post(url, json=payload, stream=True)' + #10 +
+    'for line in resp.iter_lines():' + #10 + '    print(line.decode())', 164, False);
+  M.AddFile(F);
 
   M := Demo.AddMessage(crAssistant);
   M.TimeText := FormatDateTime('hh:nn', Now - 5);
   M.Model := 'local/qwen3-vl-4b-instruct';
-  M.Text := '图中文字为 **“Z-AgentChat 识图演示”** 和 `42 · 本地网关 · 多模态对话`。' + #10 +
-    '这是一张简洁的卡片式界面：蓝色顶栏 + 白底圆角内容区，整体是轻量的现代工具风格。' + #10 + #10 +
-    '你可以直接在输入框里继续追问，或者贴一张新截图：' + #10 +
-    '- 支持 `PNG / JPG / GIF / BMP` 图片，一次最多 4 张' + #10 +
-    '- 点击顶部模型胶囊可切换带 **识图** 标记的视觉模型' + #10 +
-    '- 发送后回答会流式返回，可随时停止' + #10 + #10 +
-    '```pascal' + #10 +
-    'uses ZAgentChat.Api;' + #10 +
-    'Client := TChatRequest.Create(ChatEndpoint(BaseURL), APIKey, Body);' + #10 +
-    'Client.Start;' + #10 +
-    '```';
-
-  M := Demo.AddMessage(crUser);
-  M.TimeText := FormatDateTime('hh:nn', Now - 2);
-  M.Text := '那网关请求的 JSON 长什么样？';
-
-  M := Demo.AddMessage(crAssistant);
-  M.TimeText := FormatDateTime('hh:nn', Now - 1);
-  M.Model := 'local/qwen3-vl-4b-instruct';
-  M.Text := '走的是 OpenAI 兼容的 `POST /v1/chat/completions`，图片以 data URL 放进 content 数组：' + #10 + #10 +
-    '```json' + #10 +
-    '{' + #10 +
-    '  "model": "local/qwen3-vl-4b-instruct",' + #10 +
-    '  "stream": true,' + #10 +
-    '  "messages": [{"role": "user", "content": [' + #10 +
-    '    {"type": "text", "text": "描述这张图"},' + #10 +
-    '    {"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}' + #10 +
-    '  ]}]' + #10 +
-    '}' + #10 +
+  M.Text := '图里是「客户端 → Z-AgentHub 网关 → 本地/云端模型」三段链路，sample.py 读流如下：' + #10 + #10 +
+    '- 桌面端只说 OpenAI 兼容协议，换模型不用改代码' + #10 +
+    '- 文件随问题注入上下文，图片以 data URL 发给视觉模型' + #10 + #10 +
+    '```python' + #10 +
+    'resp = requests.post(url, json=payload, stream=True)' + #10 +
+    'for line in resp.iter_lines():' + #10 +
+    '    if line.startswith(b"data: "): print(line[6:].decode())' + #10 +
     '```' + #10 +
-    'v2.0 起内置 Z-AgentHub 智能体运行时与本地模型运行时：点开即自动准备环境，智能体模式可调用工具，也支持接入 DeepSeek / OpenAI 账号。';
+    '继续拖入代码文件或粘贴截图，我会接着读。';
 
   FSessions.Insert(0, Demo);
   FCurrent := Demo;
+  FStickBottom := True;
+  FSnapScroll := True;
 end;
 
 procedure TAgentChatForm.CaptureClient(const APath: string);
