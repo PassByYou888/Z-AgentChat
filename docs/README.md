@@ -1,10 +1,11 @@
 # 文档索引
 
-- `architecture.md`：模块分层、关键实现与请求/数据流。
-- `UI_DESIGN.md`：界面布局、绘制分层、命中表、交互与主题调色板角色。
-- `verification.md`：v2.0.0 自动引导、真实对话、智能体工具调用、下载器与安装程序的实测结果与未覆盖边界。
+- `architecture.md`：v2.1 模块分层、附件白名单与注入流程、自动引导流程与关键实现。
+- `UI_DESIGN.md`：Ink & Teal 设计系统、布局、组件状态、滚动与拖放交互、三张截图说明与验收清单。
+- `verification.md`：v2.1.0 构建、97 项自检、真实文本/视觉问答、三张截图、安装/卸载实测结果与未覆盖边界。
 - `screenshots/zagentchat_light.png`：浅色主题真实客户区截图（1220×820）。
 - `screenshots/zagentchat_dark.png`：深色主题真实客户区截图（1220×820）。
+- `screenshots/zagentchat_empty.png`：空状态与拖放提示截图（1220×820）。
 
 仓库根目录其它文档：
 

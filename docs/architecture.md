@@ -1,19 +1,17 @@
-# 架构说明（v2.0）
+# 架构说明（v2.1）
 
 ## 分层
 
-| 层 | 单元 | 职责 |
-| --- | --- | --- |
-| 入口 | `zagentchat.lpr` | CLI 分流或启动 LCL 图形程序 |
-| 界面 | `ZAgentChat.Main` | 主窗体自绘、命中表、输入区、启动进度视图 |
-| 界面 | `ZAgentChat.Settings` | 设置对话框（`.lfm` + `.pas`） |
-| 界面 | `ZAgentChat.ModelCenter` | 模型中心对话框（`.lfm` + `.pas`） |
-| 界面 | `ZAgentChat.Theme` / `Markdown` | 调色板与 Markdown 测量绘制 |
-| 核心 | `ZAgentChat.Types` / `Store` | 会话/消息/图片模型、设置与会话持久化 |
-| 核心 | `ZAgentChat.Api` | SSE 解析、聊天线程、模型列表、请求构建 |
-| 运行时 | `ZAgentChat.Runtime` | 运行时探测、启动脚本、PID、端口探测、进程清理 |
-| 运行时 | `ZAgentChat.Models` | 模型目录、下载器、llama 启动线程、自动引导线程 |
-| 工具 | `ZAgentChat.Cli` / `ConsoleIO` / `Utf8Fix` | 命令行模式、控制台输出、UTF-8 守卫 |
+- **入口** `zagentchat.lpr`：CLI 分流或启动 LCL 图形程序
+- **界面** `ZAgentChat.Main`：主窗体双缓冲自绘、命中表、输入区与附件流、平滑滚动、启动进度视图
+- **界面** `ZAgentChat.Settings` / `ModelCenter`：设置与模型中心对话框（`.lfm` + `.pas`）
+- **界面** `ZAgentChat.Theme` / `Markdown`：Ink & Teal 语义调色板、通用绘制与 Markdown 测量绘制
+- **核心** `ZAgentChat.Types` / `Store`：会话/消息/图片/附件模型、设置与会话持久化（含 files）
+- **核心** `ZAgentChat.Files`：LingoFuse 扩展名白名单、图片分流、文本读取/转码/截断、语言识别、徽标与对话框过滤器
+- **核心** `ZAgentChat.Api`：SSE 解析、聊天线程、模型列表、请求构建、附件注入 `BuildUserContentText`
+- **运行时** `ZAgentChat.Runtime`：运行时探测、启动脚本、PID、端口探测、进程清理
+- **运行时** `ZAgentChat.Models`：模型目录、下载器、llama 启动线程、自动引导线程
+- **工具** `ZAgentChat.Cli` / `ConsoleIO` / `Utf8Fix`：命令行模式、控制台输出、UTF-8 守卫
 
 ## 运行时目录布局
 
@@ -73,3 +71,17 @@
 - 设置保存后比较运行时相关字段（网关、API Key、云端 Key/模型、外部本地地址、端口、自动化开关、模型目录）是否变化：有变化且当前网关是程序托管的，则结束托管 relay（必要时连同 llama），再调用 `StartBootstrap` 重新拉起，保证网关的模型缓存刷新。
 - 模型中心点击“使用此模型”：将 `model=local/<alias>` 写入设置；关闭模型中心后主窗体若发现托管 relay 在运行则以同样方式重启引导。
 - `ResolveDefaultModel` 优先选择 `local/` 前缀模型（其中优先视觉模型），保证未配置云端账号时开箱默认使用本地模型。
+
+## 附件处理与注入（v2.1）
+
+- **类型白名单**：`ZAgentChat.Files` 常量区维护 `CodeExts`（112）、`DataExts`（23）、`DocExts`（13）、`ConfigExts`（34）与 `SpecialNames`（18），参考 LingoFuse 各语言项目真实文件扩展名整理；图片扩展名由 `IsImageFile` 单独识别并走视觉通道。
+- **读取**：`ReadChatFile` 先按 16 MB 上限拒绝过大文件，只读取前 256 KB；严格校验 UTF-8，失败时尝试 GBK 转码；检测 NUL 等二进制特征并拒绝；超过 32,000 字符时截断并标记 `Truncated`；同时返回语言名、扩展名徽标与人类可读大小。
+- **界面添加路径**：表单开启 `AllowDropFiles` 并对 `MemoInput` / `EditSearch` 原生句柄调用 `DragAcceptFiles(..., True)`；`FormDropFilesEvt`、`DoAttachFiles`（Ctrl+O，多选）、`DoAttachImages` 与 `DoPasteClipboardImage`（Ctrl+V）统一汇入 `AddPathsAsAttachments`；图片最多 4 张，文本/代码最多 8 个且总字符不超过 72,000，不支持/文件夹/不存在/超限会给出 Toast 原因。
+- **请求注入**：`BuildUserContentText` 把文件组织为 `[附加文件 i/n] 文件名（大小，语言）`、代码围栏（带语言标签）与 `[文件结束]`，再附“用户问题：…”，总预算约 90,000 字节；仅附件无文字也可作为有效消息发送，会话标题由 `MakeSessionTitleEx` 取首个文件名生成。
+- **持久化**：`TChatMessage.Files` 保存 `TChatFile`（name/ext/lang/size/truncated/content）；`ZAgentChat.Store` 在会话 JSON 中写入/读取 `files` 数组，重启后附件与消息一并恢复。
+
+## 界面绘制与滚动（v2.1）
+
+- 主窗体 `FormPaintEvt` 使用离屏位图双缓冲：先绘制侧栏/顶栏/聊天区/composer，再统一注册命中表 `THitTarget`；绘制期间不直接创建窗口。
+- `BuildChatLayout` 计算每条消息的 `TMsgLayout`（绝对客户区坐标，从 `TOPBAR_H + 20` 起），`FContentH` 以视口相对高度保存，滚动范围 `MaxS = FContentH - FViewH`。
+- 平滑滚动通过 `TimerAnim`（33ms）将 `FScrollY` 向 `FScrollTarget` 缓动；`FStickBottom` 控制是否跟随流式底部，`FUnseenAway` 控制“回到最新”提示；支持滚轮、PageUp/PageDown/Home/End、滚动条拖动。

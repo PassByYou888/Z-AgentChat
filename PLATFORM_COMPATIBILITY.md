@@ -7,6 +7,18 @@
 - 编译级（L2）：源码在目标平台真实编译通过，未运行。
 - 运行级（L1）：在目标平台真实编译并实际运行通过对应功能路径。
 
+## 已验证（v2.1.0）
+
+### Windows x64 + Lazarus / FPC 3.2.2（LCL）
+
+- 构建：`lazbuild --bm=Release zagentchat.lpi` 通过并产出 `bin/zagentchat.exe`；`--version` 输出 `Z-AgentChat 2.1.0`。
+- 自测：`--smoke` 输出 `checks=97 failed=0`（新增白名单、二进制拒绝、图片分流、语言识别、附件注入请求 JSON、JSON 合法性、不支持扩展名拒绝、仅文件标题与 `files` 会话往返等 13 项）。
+- 真实网关问答：通过本机已有 19100 网关，`--ask` 文本模型 `local/qwen3-4b-instruct-2507` 约 1.1 秒返回 95 字符；`--image` 视觉模型 `local/qwen3-vl-4b-instruct` 约 2.7 秒返回 46 字符并正确识别桌面界面。
+- 界面：`--demo-shot` 生成浅色、深色、空状态三张 1220×820 真实客户区截图并逐张目检；修复首条消息坐标偏移、搜索框占位被原生 EDIT 遮挡、缩略图裁剪、月牙图标与选中项删除按钮重叠等问题。
+- 安装程序：Inno Setup 7.1.1 生成 `ZAgentChat-Setup-2.1.0.exe`（30,262,576 字节）与便携包 `zagentchat-win64-v2.1.0-portable.zip`（47,957,890 字节）；静默安装（1,581 文件 / 125,283,839 字节）后安装目录内 `--version` 为 2.1.0、`--smoke` 97/97；静默卸载退出码 0、注册表卸载项移除、仅余空 `data` 目录。
+- 未在图形界面自动化点击验证：拖放、Ctrl+V 粘贴、多选文件对话框、搜索过滤、模型菜单、滚动条拖动与“回到最新”、附件实际随 GUI 发送（附件注入由 smoke 覆盖）。DeepSeek / OpenAI 云端账号仍无可用 Key。
+
+以下为 v2.0.0 历史验证记录：
 ## 已验证（v2.0.0）
 
 ### Windows x64 + Lazarus / FPC 3.2.2（LCL）

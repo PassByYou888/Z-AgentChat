@@ -2,7 +2,7 @@
 
 Z-AgentChat 的**源码仓库**内容全部为作者原创：`src/` 下的全部单元与窗体文件、`pmmake.pms`、`runtime_files/`、`tools/`、`installer/`、`docs/`、`README*.md`、`llms.txt`、`PLATFORM_COMPATIBILITY.md` 与截图。源码仓库**不包含**任何第三方源码副本、二进制库或模型权重。
 
-自 **2.0.0** 起，Windows 安装程序会把下列第三方运行时组件装配到安装目录的 `runtime/` 下，使程序安装后即可离线启动运行；这些组件不进入源码仓库，其许可归属如下。
+自 **2.1.0** 起，Windows 安装程序会把下列第三方运行时组件装配到安装目录的 `runtime/` 下，使程序安装后即可离线启动运行；这些组件不进入源码仓库，其许可归属如下。
 
 ## 一、Z-AgentChat 原创部分
 
