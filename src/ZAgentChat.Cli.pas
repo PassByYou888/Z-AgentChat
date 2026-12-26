@@ -27,7 +27,7 @@ uses
   ZAgentChat.Runtime, ZAgentChat.Models, ZAgentChat.Files;
 
 const
-  AppVersion = '2.1.0';
+  AppVersion = '3.0.0';
   TinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 

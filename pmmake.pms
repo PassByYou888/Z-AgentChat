@@ -29,6 +29,7 @@ project ZAgentChat begin
            'src\ZAgentChat.Files.pas',
            'src\ZAgentChat.Settings.pas',
            'src\ZAgentChat.ModelCenter.pas',
+           'src\ZAgentChat.Rag.pas',
            'src\ZAgentChat.Cli.pas',
            'src\ZAgentChat.Main.pas';
 end;

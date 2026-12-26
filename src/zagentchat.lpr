@@ -18,6 +18,8 @@ uses
   {$ENDIF}
   Interfaces, Forms, SysUtils, ZAgentChat.ConsoleIO, ZAgentChat.Utf8Fix, ZAgentChat.Cli, ZAgentChat.Main;
 
+{$R zagentchat.res}
+
 var
   CliCode: Integer;
 begin

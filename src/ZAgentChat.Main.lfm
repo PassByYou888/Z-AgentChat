@@ -80,6 +80,34 @@ object AgentChatForm: TAgentChatForm
     Transparent = False
     OnClick = LblPlaceholderClick
   end
+  object EdRagQuery: TEdit
+    Left = 400
+    Top = 320
+    Width = 500
+    Height = 26
+    BorderStyle = bsNone
+    Color = clWhite
+    TabOrder = 2
+    Visible = False
+    OnChange = EdRagQueryChange
+    OnEnter = EdRagQueryEnter
+    OnExit = EdRagQueryExit
+    OnKeyDown = EdRagQueryKeyDown
+  end
+  object EdCommand: TEdit
+    Left = 420
+    Top = 120
+    Width = 520
+    Height = 26
+    BorderStyle = bsNone
+    Color = clWhite
+    TabOrder = 3
+    Visible = False
+    OnChange = EdCommandChange
+    OnEnter = EdCommandEnter
+    OnExit = EdCommandExit
+    OnKeyDown = EdCommandKeyDown
+  end
   object OpenDialogImage: TOpenDialog
     Filter = '图片文件 (*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp|所有文件 (*.*)|*.*'
     Options = [ofHideReadOnly, ofAllowMultiSelect, ofFileMustExist]
@@ -89,6 +117,11 @@ object AgentChatForm: TAgentChatForm
     Filter = '支持的文件|*.*'
     Options = [ofHideReadOnly, ofAllowMultiSelect, ofFileMustExist]
     Title = '添加文件到对话'
+  end
+  object OpenDialogRag: TOpenDialog
+    Filter = '知识库文档|*.md;*.markdown;*.txt;*.rst;*.log;*.docx;*.doc;*.pdf;*.html;*.htm;*.csv;*.tsv;*.xlsx;*.xls;*.pptx;*.json;*.xml;*.epub|所有文件 (*.*)|*.*'
+    Options = [ofHideReadOnly, ofAllowMultiSelect, ofFileMustExist]
+    Title = '导入文档到知识库'
   end
   object TimerAnim: TTimer
     Enabled = False

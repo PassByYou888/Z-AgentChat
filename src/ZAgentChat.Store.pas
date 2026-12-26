@@ -30,6 +30,7 @@ type
     { --- automation / runtime (Z-AgentChat 2.0) --- }
     AutoStart: Boolean;          // auto start bundled runtime + local model
     AgentMode: Boolean;          // send z_agenthub_mcp so relay runs the agent loop
+    RagAuto: Boolean;            // auto-retrieve Z-AgentHub RAG hits for chat questions
     AutoDownloadModel: Boolean;  // download the default lightweight model when missing
     LocalModelFile: string;      // file name inside ModelsDir selected for llama-server
     LlamaPort: Integer;          // built-in llama-server port
@@ -119,6 +120,7 @@ begin
   TimeoutSec := 180;
   AutoStart := True;
   AgentMode := True;
+  RagAuto := True;
   AutoDownloadModel := True;
   LocalModelFile := '';
   LlamaPort := 18080;
@@ -245,6 +247,8 @@ begin
         AutoStart := Trim(Val) <> '0'
       else if Key = 'agent_mode' then
         AgentMode := Trim(Val) <> '0'
+      else if Key = 'rag_auto' then
+        RagAuto := Trim(Val) <> '0'
       else if Key = 'auto_download_model' then
         AutoDownloadModel := Trim(Val) <> '0'
       else if Key = 'local_model_file' then
@@ -301,6 +305,14 @@ begin
     Result := '0';
 end;
 
+function IfStr(AValue: Boolean): string;
+begin
+  if AValue then
+    Result := '1'
+  else
+    Result := '0';
+end;
+
 procedure TAppSettings.Save(const AFile: string);
 var
   Lines: TStringList;
@@ -313,6 +325,7 @@ begin
     Lines.Add('api_key=' + EscapeSetting(Trim(ApiKey)));
     Lines.Add('model=' + EscapeSetting(Trim(Model)));
     Lines.Add('theme=' + EscapeSetting(Theme));
+    Lines.Add('rag_auto=' + IfStr(RagAuto));
     Lines.Add('system_prompt=' + EscapeSetting(SystemPrompt));
     Lines.Add('history_limit=' + IntToStr(HistoryLimit));
     Lines.Add('timeout_sec=' + IntToStr(TimeoutSec));
@@ -455,6 +468,8 @@ begin
         Msg.TimeText := JStr(MsgObj, 'time', '');
         Msg.Model := JStr(MsgObj, 'model', '');
         Msg.IsError := JBool(MsgObj, 'error', False);
+        Msg.RagNote := JStr(MsgObj, 'rag_note', '');
+        Msg.RagContext := JStr(MsgObj, 'rag_context', '');
         Imgs := MsgObj.Get('images', TJSONArray(nil));
         if Imgs <> nil then
         begin
@@ -531,6 +546,10 @@ begin
         if Msg.IsError then
           SL.Add('      "error": true,');
       end;
+      if Msg.RagNote <> '' then
+        SL.Add('      "rag_note": ' + JsonEscape(Msg.RagNote) + ',');
+      if Msg.RagContext <> '' then
+        SL.Add('      "rag_context": ' + JsonEscape(Msg.RagContext) + ',');
       SL.Add('      "text": ' + JsonEscape(Msg.Text) + ',');
       SL.Add('      "images": [');
       for J := 0 to Msg.ImageCount - 1 do

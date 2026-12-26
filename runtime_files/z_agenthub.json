@@ -23,7 +23,7 @@
     "audit_file": ".z_agenthub/audit.jsonl"
   },
   "security": {
-    "allow_outside_workspace": false,
+    "allow_outside_workspace": true,
     "command_mode": "allowlist",
     "command_allowlist": [
       "git",
@@ -201,8 +201,8 @@
     "output_dir": ".z_agenthub/gpu-output"
   },
   "rag": {
-    "enabled": false,
-    "store_dir": ".z_agenthub/rag",
+    "enabled": true,
+    "store_dir": "../../data/rag",
     "embed_backend_url": "",
     "embed_model": "text-embedding-nomic-embed-text-v1.5",
     "embed_mode": "auto",
@@ -214,7 +214,7 @@
     "alpha": 0.65,
     "hybrid": true,
     "max_context_chars": 6000,
-    "allow_outside_workspace": false,
+    "allow_outside_workspace": true,
     "use_markitdown": true,
     "weaver": {
       "upload_max_bytes": 16777216,

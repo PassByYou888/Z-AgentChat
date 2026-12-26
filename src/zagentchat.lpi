@@ -132,6 +132,10 @@
                 <IsPartOfProject Value="True"/>
             </Unit>
             <Unit>
+                <Filename Value="ZAgentChat.Rag.pas"/>
+                <IsPartOfProject Value="True"/>
+            </Unit>
+            <Unit>
                 <Filename Value="ZAgentChat.Cli.pas"/>
                 <IsPartOfProject Value="True"/>
             </Unit>

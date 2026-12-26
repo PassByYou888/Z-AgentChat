@@ -68,6 +68,8 @@ type
     FTime: string;
     FModel: string;
     FIsError: Boolean;
+    FRagNote: string;
+    FRagContext: string;
     FImages: TList;
     FFiles: TList;
     function GetImageCount: Integer;
@@ -86,6 +88,8 @@ type
     property TimeText: string read FTime write FTime;
     property Model: string read FModel write FModel;
     property IsError: Boolean read FIsError write FIsError;
+    property RagNote: string read FRagNote write FRagNote;
+    property RagContext: string read FRagContext write FRagContext;
     property ImageCount: Integer read GetImageCount;
     property Images[AIndex: Integer]: TChatImage read GetImage;
     property FileCount: Integer read GetFileCount;

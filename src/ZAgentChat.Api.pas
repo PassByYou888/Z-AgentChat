@@ -325,11 +325,21 @@ function BuildUserContentText(AMsg: TChatMessage): string;
 var
   I: Integer;
   F: TChatFile;
-  Fence, Lang, Head, Sep, FilesPart: string;
+  Fence, Lang, Head, Sep, FilesPart, RagPart: string;
   TotalChars: Integer;
 begin
+  if Trim(AMsg.RagContext) <> '' then
+    RagPart := Trim(AMsg.RagContext) + #10 + #10
+  else
+    RagPart := '';
   if AMsg.FileCount = 0 then
-    Exit(AMsg.Text);
+  begin
+    if RagPart = '' then
+      Result := AMsg.Text
+    else
+      Result := RagPart + '用户问题：' + AMsg.Text;
+    Exit;
+  end;
   Sep := '';
   TotalChars := 0;
   FilesPart := '';
@@ -356,7 +366,7 @@ begin
     Result := FilesPart + #10 + #10 + '请阅读以上附加文件，概括内容并指出重点或值得改进的地方。'
   else
     Result := FilesPart + #10 + #10 + '用户问题：' + AMsg.Text;
-  Result := TrimLeft(Result);
+  Result := RagPart + TrimLeft(Result);
 end;
 
 function MessageToJson(AMsg: TChatMessage): string;
@@ -401,9 +411,9 @@ function BuildChatRequestJSON(ASession: TChatSession; const ASystemPrompt, AMode
   AMaxSteps: Integer): string;
 var
   SL, Msgs: TStringList;
-  I, First, N: Integer;
+  I, First, N, LastUser: Integer;
   Msg: TChatMessage;
-  StreamText: string;
+  StreamText, SavedCtx: string;
 begin
   Msgs := TStringList.Create;
   try
@@ -411,11 +421,30 @@ begin
     First := 0;
     if (AHistoryLimit > 0) and (N > AHistoryLimit) then
       First := N - AHistoryLimit;
+    LastUser := -1;
+    for I := First to N - 1 do
+      if MessageUsable(ASession.Messages[I]) and (ASession.Messages[I].Role = crUser) then
+        LastUser := I;
     for I := First to N - 1 do
     begin
       Msg := ASession.Messages[I];
       if MessageUsable(Msg) then
-        Msgs.Add(MessageToJson(Msg));
+      begin
+        // Retrieved context is injected for the latest user turn only; older turns
+        // keep their original question so the history stays compact.
+        if (Msg.Role = crUser) and (I <> LastUser) and (Trim(Msg.RagContext) <> '') then
+        begin
+          SavedCtx := Msg.RagContext;
+          Msg.RagContext := '';
+          try
+            Msgs.Add(MessageToJson(Msg));
+          finally
+            Msg.RagContext := SavedCtx;
+          end;
+        end
+        else
+          Msgs.Add(MessageToJson(Msg));
+      end;
     end;
 
     SL := TStringList.Create;
