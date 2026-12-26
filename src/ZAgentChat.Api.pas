@@ -325,13 +325,18 @@ function BuildUserContentText(AMsg: TChatMessage): string;
 var
   I: Integer;
   F: TChatFile;
-  Fence, Lang, Head, Sep, FilesPart, RagPart: string;
+  Fence, Lang, Head, Sep, FilesPart, RagPart, SearchPart: string;
   TotalChars: Integer;
 begin
   if Trim(AMsg.RagContext) <> '' then
     RagPart := Trim(AMsg.RagContext) + #10 + #10
   else
     RagPart := '';
+  if Trim(AMsg.SearchContext) <> '' then
+    SearchPart := Trim(AMsg.SearchContext) + #10 + #10
+  else
+    SearchPart := '';
+  RagPart := RagPart + SearchPart;
   if AMsg.FileCount = 0 then
   begin
     if RagPart = '' then
@@ -413,7 +418,7 @@ var
   SL, Msgs: TStringList;
   I, First, N, LastUser: Integer;
   Msg: TChatMessage;
-  StreamText, SavedCtx: string;
+  StreamText, SavedCtx, SavedSearchCtx: string;
 begin
   Msgs := TStringList.Create;
   try
@@ -432,14 +437,18 @@ begin
       begin
         // Retrieved context is injected for the latest user turn only; older turns
         // keep their original question so the history stays compact.
-        if (Msg.Role = crUser) and (I <> LastUser) and (Trim(Msg.RagContext) <> '') then
+        if (Msg.Role = crUser) and (I <> LastUser) and
+          ((Trim(Msg.RagContext) <> '') or (Trim(Msg.SearchContext) <> '')) then
         begin
           SavedCtx := Msg.RagContext;
+          SavedSearchCtx := Msg.SearchContext;
           Msg.RagContext := '';
+          Msg.SearchContext := '';
           try
             Msgs.Add(MessageToJson(Msg));
           finally
             Msg.RagContext := SavedCtx;
+            Msg.SearchContext := SavedSearchCtx;
           end;
         end
         else

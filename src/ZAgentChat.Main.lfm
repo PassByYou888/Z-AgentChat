@@ -19,7 +19,7 @@ object AgentChatForm: TAgentChatForm
   OnKeyDown = FormKeyDown
   OnShow = FormShow
   Constraints.MinHeight = 700
-  Constraints.MinWidth = 1040
+  Constraints.MinWidth = 1180
   object EditSearch: TEdit
     Left = 46
     Top = 132

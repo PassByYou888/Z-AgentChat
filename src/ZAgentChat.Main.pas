@@ -23,7 +23,7 @@ uses
   ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.Api, ZAgentChat.Theme,
   ZAgentChat.Markdown, ZAgentChat.Settings, ZAgentChat.Models,
   ZAgentChat.Runtime, ZAgentChat.ModelCenter, ZAgentChat.Files, ZAgentChat.Rag,
-  Windows, ShellApi;
+  ZAgentChat.Search, ZAgentChat.SearchConfigForm, Windows, ShellApi;
 
 type
   TConnState = (csUnknown, csOnline, csOffline);
@@ -34,7 +34,7 @@ type
     hkCopyAnswer, hkCopyCode, hkModelCenter, hkAgentChip, hkRetry,
     hkRegenerate, hkRetryBoot, hkNavChat, hkNavKnowledge, hkRagToggle, hkCommand,
     hkRagSearch, hkRagImport, hkRagDocDelete, hkRagSample, hkRagRefresh,
-    hkRagHit, hkCmdItem, hkCmdClose);
+    hkRagHit, hkCmdItem, hkCmdClose, hkNavSearch, hkSearchChip, hkSearchBadge);
 
   TWorkMode = (wmChat, wmKnowledge);
 
@@ -194,9 +194,11 @@ type
     FSearchRect: TRect;
     FNavChatRect: TRect;
     FNavKnowledgeRect: TRect;
+    FNavSearchRect: TRect;
     FNavModelRect: TRect;
     FNavSettingsRect: TRect;
     FRagToggleRect: TRect;
+    FSearchChipRect: TRect;
     FCommandBtnRect: TRect;
     FCommandRect: TRect;
     FCommandEditRect: TRect;
@@ -260,6 +262,13 @@ type
     FCommandSel: Integer;
     FCommandItems: array of TCommandEntry;
     FCommandHover: Integer;
+    { v3.1 ZSearch Studio bridge state }
+    FSearchExePath: string;
+    FSearchJob: TSearchJobThread;
+    FPendingSearchMsg: TChatMessage;
+    FSearchMsg: TChatMessage;
+    FPrefill: string;
+    FSearchNoExeHinted: Boolean;
 
     { hit table }
     procedure ClearHits;
@@ -323,6 +332,12 @@ type
     procedure StartRagDocsLoad;
     procedure OnRagSearchDone(AJob: TRagJobThread);
     procedure OnRagChatDone(AJob: TRagJobThread);
+    procedure TryStartSearchForMsg(AMsg: TChatMessage);
+    procedure OnSearchJobDone(AJob: TSearchJobThread);
+    procedure StartNextAssistantAfterSearch;
+    function SearchHistoryHint: string;
+    procedure DoOpenSearchConfig;
+    procedure DoOpenZSearchForCurrent;
     procedure DoRagSearch;
     procedure DoRagImport;
     procedure DoRagRefresh;
@@ -528,6 +543,22 @@ begin
       Exit(Copy(P, 13, MaxInt));
     if Copy(P, 1, 7) = '--shot=' then
       Exit(Copy(P, 8, MaxInt));
+  end;
+end;
+
+function ExtractPrefillParam: string;
+var
+  I: Integer;
+  P: string;
+begin
+  Result := '';
+  for I := 1 to ParamCount do
+  begin
+    P := ParamStr(I);
+    if Copy(P, 1, 10) = '--prefill=' then
+      Exit(Trim(Copy(P, 11, MaxInt)));
+    if (P = '--prefill') and (I < ParamCount) then
+      Exit(Trim(ParamStr(I + 1)));
   end;
 end;
 
@@ -913,6 +944,12 @@ begin
   FRagIngestDone := 0;
   FRagIngestFailed := 0;
   FRagLoadedOnce := False;
+  FSearchExePath := LocateZSearchExe(FSettings.SearchExe);
+  FSearchJob := nil;
+  FPendingSearchMsg := nil;
+  FSearchMsg := nil;
+  FPrefill := ExtractPrefillParam;
+  FSearchNoExeHinted := False;
   FCommandOpen := False;
   FCommandQuery := '';
   FCommandSel := 0;
@@ -1050,6 +1087,11 @@ begin
     FRagChatJob.OnDone := nil;
   if FRagStatusJob <> nil then
     FRagStatusJob.OnDone := nil;
+  if FSearchJob <> nil then
+  begin
+    FSearchJob.OnDone := nil;
+    FSearchJob.RequestCancel;
+  end;
   ClearAttachments;
   FImages.Free;
   FFiles.Free;
@@ -1083,12 +1125,36 @@ begin
     EdRagQuery.SetFocus
   else
     MemoInput.SetFocus;
+  if (FPrefill <> '') and (not FDemoMode) then
+  begin
+    MemoInput.Text := FPrefill;
+    MemoInput.SelStart := Length(MemoInput.Text);
+    MemoInput.SelLength := 0;
+    UpdatePlaceholder;
+    UpdateComposerLayout;
+    FNeedChatLayout := True;
+    Invalidate;
+    MemoInput.SetFocus;
+    ShowToast('已从 ZSearch Studio 带入当前需求，按 Enter 发送');
+    FPrefill := '';
+  end;
 end;
 
 procedure TAgentChatForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 var
   T0: QWord;
 begin
+  if FSearchJob <> nil then
+  begin
+    FSearchJob.OnDone := nil;
+    FSearchJob.RequestCancel;
+    T0 := GetTickCount64;
+    while GetTickCount64 - T0 < 600 do
+    begin
+      CheckSynchronize(10);
+      Sleep(10);
+    end;
+  end;
   if FStreaming and (FRequest <> nil) then
   begin
     FRequest.RequestCancel;
@@ -2165,7 +2231,7 @@ var
   Blocks: TBlockArray;
   B: TBlock;
   Runs, CodeLines: TRunArray;
-  CodeMaxW, BodyTop, BodyBottom, CardH: Integer;
+  CodeMaxW, BodyTop, BodyBottom, CardH, NoteCount: Integer;
   Cur: TDrawItem;
   TL: TChatMessage;
 
@@ -2405,10 +2471,12 @@ begin
 
   // normal assistant answer inside a card
   Blocks := ParseMarkdown(AMsg.Text);
+  NoteCount := 0;
   if Trim(AMsg.RagNote) <> '' then
-    BodyTop := CardTop + 14 + 26
-  else
-    BodyTop := CardTop + 14;
+    Inc(NoteCount);
+  if Trim(AMsg.SearchNote) <> '' then
+    Inc(NoteCount);
+  BodyTop := CardTop + 14 + NoteCount * 26;
   CY := BodyTop;
   for I := 0 to High(Blocks) do
   begin
@@ -2813,6 +2881,35 @@ begin
         StartBootstrap;
     hkNavChat: SwitchWorkMode(wmChat);
     hkNavKnowledge: SwitchWorkMode(wmKnowledge);
+    hkNavSearch: DoOpenZSearchForCurrent;
+    hkSearchChip:
+      begin
+        FSettings.SearchMode := SearchModeToStr(SearchNextMode(SearchModeFromStr(FSettings.SearchMode)));
+        FSettings.Save(SettingsFile);
+        FSearchExePath := LocateZSearchExe(FSettings.SearchExe);
+        if FSettings.SearchMode <> 'off' then
+        begin
+          if FSearchExePath = '' then
+            ShowToast('联网模式：' + SearchModeLabel(SearchModeFromStr(FSettings.SearchMode)) +
+              ' · 未找到 ZSearch Studio，请在“设置 → ZSearch 联动…”中配置')
+          else
+            ShowToast('联网模式：' + SearchModeLabel(SearchModeFromStr(FSettings.SearchMode)) +
+              ' · 已就绪');
+        end
+        else
+          ShowToast('联网搜索已关闭');
+        Invalidate;
+      end;
+    hkSearchBadge:
+      begin
+        FSearchExePath := LocateZSearchExe(FSettings.SearchExe);
+        if FSearchExePath = '' then
+          ShowToast('未找到 ZSearch Studio，请在“设置 → ZSearch 联动…”中配置')
+        else if LaunchZSearchStudio(FSearchExePath, H.Text) then
+          ShowToast('已在 ZSearch Studio 中打开该搜索')
+        else
+          ShowToast('无法启动 ZSearch Studio');
+      end;
     hkRagToggle: DoToggleRagAuto;
     hkCommand:
       begin
@@ -2928,8 +3025,9 @@ var
     case AGlyph of
       0: DrawChatGlyph(Canvas, RAIL_W div 2, AY + 20, Col);
       1: DrawBookGlyph(Canvas, RAIL_W div 2, AY + 20, Col);
-      2: DrawModelGlyph(Canvas, RAIL_W div 2, AY + 20, Col);
-      3: DrawSlidersGlyph(Canvas, RAIL_W div 2, AY + 20, Col);
+      2: DrawSearchGlyph(Canvas, RAIL_W div 2, AY + 20, Col);
+      3: DrawModelGlyph(Canvas, RAIL_W div 2, AY + 20, Col);
+      4: DrawSlidersGlyph(Canvas, RAIL_W div 2, AY + 20, Col);
     end;
     DrawTextAt(Canvas, (RAIL_W - TextWidthOf(Canvas, ALabel, 8, False)) div 2, AY + 35,
       ALabel, Col, 8, AActive);
@@ -2961,12 +3059,15 @@ begin
   NavItem(Y, '知识库', FWorkMode = wmKnowledge, hkNavKnowledge, 1);
   FNavKnowledgeRect := Rct(11, Y, RAIL_W - 11, Y + 58);
   Inc(Y, 64);
-  NavItem(Y, '模型', False, hkModelCenter, 2);
+  NavItem(Y, '搜索', False, hkNavSearch, 2);
+  FNavSearchRect := Rct(11, Y, RAIL_W - 11, Y + 58);
+  Inc(Y, 64);
+  NavItem(Y, '模型', False, hkModelCenter, 3);
   FNavModelRect := Rct(11, Y, RAIL_W - 11, Y + 58);
   FSettingsBtnRect := FNavModelRect;
   // note: model nav opens the model center; settings nav is separate below it
   Inc(Y, 64);
-  NavItem(Y, '设置', False, hkSettings, 3);
+  NavItem(Y, '设置', False, hkSettings, 4);
   FNavSettingsRect := Rct(11, Y, RAIL_W - 11, Y + 58);
 
   // theme toggle pinned at the bottom
@@ -2976,8 +3077,8 @@ begin
   DrawMoonGlyph(Canvas, RAIL_W div 2, H - 41, MixColor(P.RailText, P.RailMuted, 0.25),
     FTheme = tkDark, P.Rail);
   AddHit(hkTheme, FThemeBtnRect, -1);
-  DrawTextAt(Canvas, (RAIL_W - TextWidthOf(Canvas, 'v3.0', 7.2, False)) div 2, H - 16,
-    'v3.0', P.RailMuted, 7.2);
+  DrawTextAt(Canvas, (RAIL_W - TextWidthOf(Canvas, 'v3.1', 7.2, False)) div 2, H - 16,
+    'v3.1', P.RailMuted, 7.2);
 end;
 
 procedure TAgentChatForm.DrawSidebarStatusCard;
@@ -3078,7 +3179,7 @@ begin
   // brand block
   DrawBrandGlyph(Canvas, RAIL_W + 16, 18, 34, P);
   DrawTextAt(Canvas, RAIL_W + 60, 15, 'Z-AgentChat', P.Text, 13, True);
-  DrawTextAt(Canvas, RAIL_W + 60, 39, '桌面智能工作台 · v3.0', P.TextSub, 8.2);
+  DrawTextAt(Canvas, RAIL_W + 60, 39, '桌面智能工作台 · v3.1', P.TextSub, 8.2);
 
   // new chat button
   FNewChatRect := Rct(RAIL_W + 16, 74, LEFT_W - 16, 116);
@@ -3341,7 +3442,8 @@ var
   P: TPalette;
   Title, Sub, ModelTxt, Txt: string;
   MaxTitleW, MsgCount, X: Integer;
-  Vis, RagOn, AgentOn: Boolean;
+  Vis, RagOn, AgentOn, SearchOn: Boolean;
+  SearchMode: TSearchMode;
   R: TRect;
 begin
   P := FPal;
@@ -3357,6 +3459,8 @@ begin
 
   RagOn := FRagAuto and FRagStatusLoaded and FRagStatus.Reachable and FRagStatus.Enabled;
   AgentOn := FSettings.AgentMode;
+  SearchMode := SearchModeFromStr(FSettings.SearchMode);
+  SearchOn := SearchMode <> smOff;
   if FModel = '' then
     ModelTxt := '未选择模型'
   else
@@ -3400,6 +3504,8 @@ begin
         Sub := IntToStr(MsgCount) + ' 条消息 · 纯对话模式';
       if RagOn then
         Sub := Sub + ' · 知识库增强';
+      if SearchOn then
+        Sub := Sub + ' · 联网搜索';
       Sub := Sub + ' · ' + GatewayHost(FSettings.BaseURL);
     end;
   end;
@@ -3434,6 +3540,7 @@ begin
 
   FAgentChipRect := FModelChipRect;
   FRagToggleRect := FModelChipRect;
+  FSearchChipRect := FModelChipRect;
   if FWorkMode = wmChat then
   begin
     FAgentChipRect := Rct(FModelChipRect.Left - 8 - 86, 17, FModelChipRect.Left - 8, 51);
@@ -3461,12 +3568,31 @@ begin
     FillCircle(Canvas, FRagToggleRect.Right - 15, FRagToggleRect.Top + 13, 8,
       PickColor(RagOn, P.Accent, P.TextFaint));
     AddHit(hkRagToggle, FRagToggleRect, -1);
+
+    FSearchChipRect := Rct(FRagToggleRect.Left - 8 - 120, 17, FRagToggleRect.Left - 8, 51);
+    FillRoundRect(Canvas, FSearchChipRect.Left, FSearchChipRect.Top, 120, 34, 10,
+      PickColor(SearchOn, P.AccentSoft,
+        PickColor(IsHover(hkSearchChip, -1), P.CardHover, P.Card)));
+    StrokeRoundRect(Canvas, FSearchChipRect.Left, FSearchChipRect.Top, 120, 34, 10,
+      PickColor(SearchOn, P.Accent, P.CardBorder));
+    DrawSearchGlyph(Canvas, FSearchChipRect.Left + 17, FSearchChipRect.Top + 17,
+      PickColor(SearchOn, P.AccentInk, P.TextSub));
+    DrawTextAt(Canvas, FSearchChipRect.Left + 29, FSearchChipRect.Top + 9,
+      SearchModeChipText(SearchMode), PickColor(SearchOn, P.AccentInk, P.TextSub), 8.6, SearchOn);
+    FillCircle(Canvas, FSearchChipRect.Right - 13, FSearchChipRect.Top + 13, 8,
+      PickColor(SearchOn and (FSearchExePath <> ''), P.Accent,
+        PickColor(SearchOn, P.Warn, P.TextFaint)));
+    AddHit(hkSearchChip, FSearchChipRect, -1);
   end;
 
   // title + subtitle
   X := LEFT_W + 24;
   if FWorkMode = wmChat then
-    MaxTitleW := FRagToggleRect.Left - 16 - X
+  begin
+    MaxTitleW := FRagToggleRect.Left - 16 - X;
+    if (FSearchChipRect.Right > FSearchChipRect.Left) and (FSearchChipRect.Left - 16 - X < MaxTitleW) then
+      MaxTitleW := FSearchChipRect.Left - 16 - X;
+  end
   else
     MaxTitleW := FModelChipRect.Left - 16 - X;
   if MaxTitleW < 100 then
@@ -3541,7 +3667,7 @@ end;
 
 procedure TAgentChatForm.DrawMessages(ViewLeft, ViewRight, ViewTop, ViewBottom: Integer);
 var
-  I, J, K, DY, AY, LastW, LastH: Integer;
+  I, J, K, DY, AY, LastW, LastH, BadgeY: Integer;
   ML: TMsgLayout;
   P: TPalette;
   It: TDrawItem;
@@ -3673,15 +3799,29 @@ begin
       FillRoundRect(Canvas, BR.Left, BR.Top, BR.Right - BR.Left, BR.Bottom - BR.Top, 16, P.BotBubble);
       StrokeRoundRect(Canvas, BR.Left, BR.Top, BR.Right - BR.Left, BR.Bottom - BR.Top, 16, P.BotBorder);
       // retrieval provenance badge inside the card
+      BadgeY := BR.Top + 12;
       if Trim(ML.Msg.RagNote) <> '' then
       begin
         Badge := EllipsizeToWidth(Canvas, ML.Msg.RagNote, BR.Right - BR.Left - 68, 8.2, True);
-        BtnR := Rct(BR.Left + 18, BR.Top + 12,
+        BtnR := Rct(BR.Left + 18, BadgeY,
           Min(BR.Right - 18, BR.Left + 18 + 34 + TextWidthOf(Canvas, Badge, 8.2, True)),
-          BR.Top + 34);
+          BadgeY + 22);
         FillRoundRect(Canvas, BtnR.Left, BtnR.Top, BtnR.Right - BtnR.Left, 22, 8, P.AccentSoft);
         DrawBookGlyph(Canvas, BtnR.Left + 13, BtnR.Top + 11, P.AccentInk);
         DrawTextAt(Canvas, BtnR.Left + 25, BtnR.Top + 4, Badge, P.AccentInk, 8.2, True);
+        Inc(BadgeY, 26);
+      end;
+      if Trim(ML.Msg.SearchNote) <> '' then
+      begin
+        Badge := EllipsizeToWidth(Canvas, ML.Msg.SearchNote, BR.Right - BR.Left - 68, 8.2, True);
+        BtnR := Rct(BR.Left + 18, BadgeY,
+          Min(BR.Right - 18, BR.Left + 18 + 32 + TextWidthOf(Canvas, Badge, 8.2, True)),
+          BadgeY + 22);
+        FillRoundRect(Canvas, BtnR.Left, BtnR.Top, BtnR.Right - BtnR.Left, 22, 8,
+          PickColor(IsHover(hkSearchBadge, ML.MsgIndex), MixColor(P.AccentSoft, P.Accent, 0.12), P.AccentSoft));
+        DrawSearchGlyph(Canvas, BtnR.Left + 12, BtnR.Top + 11, P.AccentInk);
+        DrawTextAt(Canvas, BtnR.Left + 24, BtnR.Top + 4, Badge, P.AccentInk, 8.2, True);
+        AddHit(hkSearchBadge, BtnR, ML.MsgIndex, ML.Msg.SearchQuery);
       end;
     end;
 
@@ -3725,7 +3865,10 @@ begin
             Phase := (FAnimTick div 4) mod 4;
             Dots := Copy('...', 1, Phase);
             DrawBrandGlyph(Canvas, R.Left, R.Top + 2, 20, P);
-            DrawTextAt(Canvas, R.Left + 30, R.Top + 1, '正在思考' + Dots, P.TextSub, 9.5);
+            if FSearchJob <> nil then
+              DrawTextAt(Canvas, R.Left + 30, R.Top + 1, '正在联网搜索' + Dots, P.AccentInk, 9.5, True)
+            else
+              DrawTextAt(Canvas, R.Left + 30, R.Top + 1, '正在思考' + Dots, P.TextSub, 9.5);
           end;
         IK_CODE:
           begin
@@ -5326,26 +5469,40 @@ begin
     Invalidate;
     Exit;
   end;
-  StartAssistantReply;
+  TryStartSearchForMsg(Msg);
 end;
 
 procedure TAgentChatForm.StartAssistantReply;
 var
-  Body, Note: string;
+  Body, Note, SearchNote, SearchQuery: string;
   I: Integer;
+  ReusePlaceholder: Boolean;
 begin
   if FCurrent = nil then
     Exit;
   Note := '';
+  SearchNote := '';
+  SearchQuery := '';
   for I := FCurrent.MessageCount - 1 downto 0 do
     if FCurrent.Messages[I].Role = crUser then
     begin
       Note := FCurrent.Messages[I].RagNote;
+      SearchNote := FCurrent.Messages[I].SearchNote;
+      SearchQuery := FCurrent.Messages[I].SearchQuery;
       Break;
     end;
-  FStreamMsg := FCurrent.AddMessage(crAssistant);
+  ReusePlaceholder := (FStreamMsg <> nil) and (FStreamMsg.Role = crAssistant) and
+    (FCurrent.MessageCount > 0) and
+    (FCurrent.Messages[FCurrent.MessageCount - 1] = FStreamMsg) and
+    (Trim(FStreamMsg.Text) = '') and (not FStreamMsg.IsError);
+  if ReusePlaceholder then
+    FStreamMsg := FCurrent.Messages[FCurrent.MessageCount - 1]
+  else
+    FStreamMsg := FCurrent.AddMessage(crAssistant);
   FStreamMsg.Model := FModel;
   FStreamMsg.RagNote := Note;
+  FStreamMsg.SearchNote := SearchNote;
+  FStreamMsg.SearchQuery := SearchQuery;
   FStreaming := True;
   FModelMenuOpen := False;
   FStickBottom := True;
@@ -5400,17 +5557,29 @@ begin
     Exit;
   end;
   FCurrent.RemoveMessage(FCurrent.MessageCount - 1);
+  if PrevUser <> nil then
+  begin
+    PrevUser.SearchNote := '';
+    PrevUser.SearchContext := '';
+    PrevUser.SearchQuery := '';
+  end;
   SaveSession(FCurrent);
   FStickBottom := True;
   FSnapScroll := False;
   FNeedChatLayout := True;
-  StartAssistantReply;
+  TryStartSearchForMsg(PrevUser);
 end;
 
 procedure TAgentChatForm.DoStop;
 begin
   if not FStreaming then
     Exit;
+  if FSearchJob <> nil then
+  begin
+    FSearchJob.RequestCancel;
+    ShowToast('正在停止联网搜索…');
+    Exit;
+  end;
   if FRequest = nil then
   begin
     if FRagChatJob <> nil then
@@ -5649,6 +5818,7 @@ begin
     begin
       Dlg.SaveToSettings(FSettings);
       FSettings.Save(SettingsFile);
+      FSearchExePath := LocateZSearchExe(FSettings.SearchExe);
       if FSettings.Theme = 'dark' then
         FTheme := tkDark
       else
@@ -6138,9 +6308,233 @@ begin
   end;
   FNeedChatLayout := True;
   if (FCurrent <> nil) and FStreaming then
-    StartAssistantReply
+    TryStartSearchForMsg(Msg)
   else
     FStreaming := False;
+end;
+
+function TAgentChatForm.SearchHistoryHint: string;
+var
+  Lines: TStringList;
+  I, LastIdx, StartIdx: Integer;
+  M: TChatMessage;
+  Txt, Prefix: string;
+begin
+  Result := '';
+  if FCurrent = nil then
+    Exit;
+  Lines := TStringList.Create;
+  try
+    LastIdx := FCurrent.MessageCount - 1;
+    if (LastIdx >= 0) and (FCurrent.Messages[LastIdx].Role = crUser) then
+      Dec(LastIdx);
+    StartIdx := Max(0, LastIdx - 5);
+    for I := StartIdx to LastIdx do
+    begin
+      M := FCurrent.Messages[I];
+      Txt := CollapseWhitespace(M.Text);
+      if Txt = '' then
+        Continue;
+      if M.Role = crUser then
+        Prefix := '用户：'
+      else
+        Prefix := '助手：';
+      Lines.Add(Prefix + Utf8Ellipsize(Txt, 260));
+    end;
+    Result := Lines.Text;
+    if Length(Result) > 1600 then
+      SetLength(Result, 1600);
+  finally
+    Lines.Free;
+  end;
+end;
+
+procedure TAgentChatForm.TryStartSearchForMsg(AMsg: TChatMessage);
+var
+  Mode: TSearchMode;
+  ExePath, Prompt, History: string;
+  Job: TSearchJobThread;
+begin
+  if FCurrent = nil then
+  begin
+    StartAssistantReply;
+    Exit;
+  end;
+  if FDemoMode or (AMsg = nil) or (Trim(AMsg.Text) = '') then
+  begin
+    StartAssistantReply;
+    Exit;
+  end;
+  Mode := SearchModeFromStr(FSettings.SearchMode);
+  if Mode = smOff then
+  begin
+    StartAssistantReply;
+    Exit;
+  end;
+  if FSearchJob <> nil then
+  begin
+    StartAssistantReply;
+    Exit;
+  end;
+
+  ExePath := LocateZSearchExe(FSettings.SearchExe);
+  FSearchExePath := ExePath;
+  if ExePath = '' then
+  begin
+    if not FSearchNoExeHinted then
+    begin
+      ShowToast('未找到 ZSearch Studio，本次直接对话；可在“设置 → ZSearch 联动…”配置');
+      FSearchNoExeHinted := True;
+    end;
+    StartAssistantReply;
+    Exit;
+  end;
+
+  Prompt := Trim(AMsg.Text);
+  History := SearchHistoryHint;
+  FPendingSearchMsg := AMsg;
+  FSearchMsg := FCurrent.AddMessage(crAssistant);
+  FStreamMsg := FSearchMsg;
+  FStreaming := True;
+  FModelMenuOpen := False;
+  FStickBottom := True;
+  FUnseenAway := False;
+  FAnimTick := 0;
+  TimerAnim.Enabled := True;
+  FNeedChatLayout := True;
+
+  Job := TSearchJobThread.Create(FSettings.BaseURL, FSettings.ApiKey, FModel,
+    SearchModeToStr(Mode), ExePath, FSettings.SearchEngines, Prompt, History,
+    FSettings.SearchTimeoutSec, @OnSearchJobDone);
+  FSearchJob := Job;
+  Job.Start;
+  ShowToast('正在判断是否需要联网搜索…');
+  Invalidate;
+end;
+
+procedure TAgentChatForm.OnSearchJobDone(AJob: TSearchJobThread);
+var
+  Msg: TChatMessage;
+  Outc: TSearchOutcome;
+  LastIdx: Integer;
+begin
+  FSearchJob := nil;
+  if AJob = nil then
+  begin
+    FStreaming := False;
+    FStreamMsg := nil;
+    FSearchMsg := nil;
+    FNeedChatLayout := True;
+    Invalidate;
+    Exit;
+  end;
+  Outc := AJob.Outcome;
+  Msg := FPendingSearchMsg;
+  FPendingSearchMsg := nil;
+
+  if AJob.Cancelled or (Outc.Error = '已取消') then
+  begin
+    if (FCurrent <> nil) and (FSearchMsg <> nil) and (FCurrent.MessageCount > 0) then
+    begin
+      LastIdx := FCurrent.MessageCount - 1;
+      if FCurrent.Messages[LastIdx] = FSearchMsg then
+        FCurrent.RemoveMessage(LastIdx);
+    end;
+    FSearchMsg := nil;
+    FStreamMsg := nil;
+    FStreaming := False;
+    FNeedChatLayout := True;
+    if FCurrent <> nil then
+      SaveSession(FCurrent);
+    ShowToast('已停止联网搜索');
+    Invalidate;
+    Exit;
+  end;
+
+  if Outc.Skipped then
+  begin
+    FNeedChatLayout := True;
+    StartAssistantReply;
+    Exit;
+  end;
+
+  if (not Outc.Ok) or (Trim(Outc.Context) = '') then
+  begin
+    if Trim(Outc.Error) <> '' then
+      ShowToast('联网搜索未完成：' + Utf8Ellipsize(Outc.Error, 36) + '，继续直接回答')
+    else
+      ShowToast('联网搜索没有可用来源，继续直接回答');
+    FNeedChatLayout := True;
+    StartAssistantReply;
+    Exit;
+  end;
+
+  if Msg <> nil then
+  begin
+    Msg.SearchContext := Outc.Context;
+    Msg.SearchNote := Outc.Note;
+    Msg.SearchQuery := Outc.Query;
+  end;
+  if FCurrent <> nil then
+    SaveSession(FCurrent);
+  FNeedChatLayout := True;
+  ShowToast(Outc.Note + ' · 正在生成带引用回答…');
+  StartAssistantReply;
+end;
+
+procedure TAgentChatForm.StartNextAssistantAfterSearch;
+begin
+  StartAssistantReply;
+end;
+
+procedure TAgentChatForm.DoOpenSearchConfig;
+var
+  Dlg: TSearchConfigForm;
+begin
+  Dlg := TSearchConfigForm.Create(Self);
+  try
+    Dlg.LoadFromConfig(FSettings, FTheme);
+    if Dlg.ShowModal = mrOk then
+    begin
+      FSettings.Save(SettingsFile);
+      FSearchExePath := LocateZSearchExe(FSettings.SearchExe);
+      ShowToast('ZSearch 联动设置已保存');
+      Invalidate;
+    end;
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TAgentChatForm.DoOpenZSearchForCurrent;
+var
+  Q, ExePath: string;
+  I: Integer;
+begin
+  Q := Trim(MemoInput.Text);
+  if (Q = '') and (FCurrent <> nil) then
+    for I := FCurrent.MessageCount - 1 downto 0 do
+      if FCurrent.Messages[I].Role = crUser then
+      begin
+        Q := Trim(FCurrent.Messages[I].Text);
+        Break;
+      end;
+  ExePath := LocateZSearchExe(FSettings.SearchExe);
+  FSearchExePath := ExePath;
+  if ExePath = '' then
+  begin
+    ShowToast('未找到 ZSearch Studio，请在“设置 → ZSearch 联动…”中配置');
+    Exit;
+  end;
+  if LaunchZSearchStudio(ExePath, Q) then
+  begin
+    if Q <> '' then
+      ShowToast('已在 ZSearch Studio 中打开当前内容')
+    else
+      ShowToast('已打开 ZSearch Studio');
+  end
+  else
+    ShowToast('无法启动 ZSearch Studio');
 end;
 
 procedure TAgentChatForm.StartNextRagIngest;
@@ -6449,7 +6843,7 @@ var
 
   procedure AddCmd(AKind, AIndex: Integer; const ATitle, ASub, AShortcut: string);
   begin
-    if Count >= 9 then
+    if Count >= 12 then
       Exit;
     if not TokensMatch(ATitle + ' ' + ASub) then
       Exit;
@@ -6493,6 +6887,8 @@ begin
   AddCmd(8, 0, '打开设置', '网关地址、API Key、模型与启动选项', '');
   if FWorkMode = wmKnowledge then
     AddCmd(9, 0, '刷新知识库状态', '重新读取文档列表、索引统计与转换器', '');
+  AddCmd(11, 0, 'ZSearch 联动设置…', '联网搜索模式、指定引擎与 ZSearch Studio 路径', '');
+  AddCmd(12, 0, '打开 ZSearch Studio', '把当前输入带入独立搜索器继续探索', '');
 
   // matching sessions are appended after the static commands
   AddedSessions := 0;
@@ -6500,7 +6896,7 @@ begin
   begin
     for I := 0 to FSessions.Count - 1 do
     begin
-      if Count >= 9 then
+      if Count >= 12 then
         Break;
       S := TChatSession(FSessions[I]);
       if not TokensMatch(S.Title + ' ' + SessionPreview(S)) then
@@ -6564,6 +6960,8 @@ begin
     8: DoOpenSettings;
     9: DoRagRefresh;
     10: DoSelectSession(E.Index);
+    11: DoOpenSearchConfig;
+    12: DoOpenZSearchForCurrent;
   end;
 end;
 

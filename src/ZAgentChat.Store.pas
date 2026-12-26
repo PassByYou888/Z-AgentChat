@@ -43,6 +43,11 @@ type
     OpenAIKey: string;
     OpenAIBase: string;
     OpenAIModel: string;
+    { --- ZSearch Studio bridge (Z-AgentChat 3.1) --- }
+    SearchMode: string;          // 'auto' | 'always' | 'off'
+    SearchExe: string;           // optional explicit zsearch.exe path
+    SearchEngines: string;       // optional csv override, empty = planner decides
+    SearchTimeoutSec: Integer;   // overall budget for one search job
     constructor Create;
     procedure Load(const AFile: string);
     procedure Save(const AFile: string);
@@ -133,6 +138,10 @@ begin
   OpenAIKey := '';
   OpenAIBase := '';
   OpenAIModel := 'gpt-4o-mini';
+  SearchMode := 'auto';
+  SearchExe := '';
+  SearchEngines := '';
+  SearchTimeoutSec := 60;
 end;
 
 function UnescapeSetting(const S: string): string;
@@ -289,6 +298,22 @@ begin
       begin
         if Trim(Val) <> '' then
           OpenAIModel := Trim(Val);
+      end
+      else if Key = 'zsearch_mode' then
+      begin
+        Val := LowerCase(Trim(Val));
+        if (Val = 'auto') or (Val = 'always') or (Val = 'off') then
+          SearchMode := Val;
+      end
+      else if Key = 'zsearch_exe' then
+        SearchExe := Trim(Val)
+      else if Key = 'zsearch_engines' then
+        SearchEngines := Trim(Val)
+      else if Key = 'zsearch_timeout' then
+      begin
+        N := StrToIntDef(Trim(Val), SearchTimeoutSec);
+        if (N >= 15) and (N <= 300) then
+          SearchTimeoutSec := N;
       end;
     end;
   finally
@@ -343,6 +368,10 @@ begin
     Lines.Add('openai_key=' + EscapeSetting(Trim(OpenAIKey)));
     Lines.Add('openai_base=' + EscapeSetting(Trim(OpenAIBase)));
     Lines.Add('openai_model=' + EscapeSetting(Trim(OpenAIModel)));
+    Lines.Add('zsearch_mode=' + EscapeSetting(Trim(SearchMode)));
+    Lines.Add('zsearch_exe=' + EscapeSetting(Trim(SearchExe)));
+    Lines.Add('zsearch_engines=' + EscapeSetting(Trim(SearchEngines)));
+    Lines.Add('zsearch_timeout=' + IntToStr(SearchTimeoutSec));
     Lines.SaveToFile(AFile);
   finally
     Lines.Free;
@@ -470,6 +499,9 @@ begin
         Msg.IsError := JBool(MsgObj, 'error', False);
         Msg.RagNote := JStr(MsgObj, 'rag_note', '');
         Msg.RagContext := JStr(MsgObj, 'rag_context', '');
+        Msg.SearchNote := JStr(MsgObj, 'search_note', '');
+        Msg.SearchContext := JStr(MsgObj, 'search_context', '');
+        Msg.SearchQuery := JStr(MsgObj, 'search_query', '');
         Imgs := MsgObj.Get('images', TJSONArray(nil));
         if Imgs <> nil then
         begin
@@ -550,6 +582,12 @@ begin
         SL.Add('      "rag_note": ' + JsonEscape(Msg.RagNote) + ',');
       if Msg.RagContext <> '' then
         SL.Add('      "rag_context": ' + JsonEscape(Msg.RagContext) + ',');
+      if Msg.SearchNote <> '' then
+        SL.Add('      "search_note": ' + JsonEscape(Msg.SearchNote) + ',');
+      if Msg.SearchContext <> '' then
+        SL.Add('      "search_context": ' + JsonEscape(Msg.SearchContext) + ',');
+      if Msg.SearchQuery <> '' then
+        SL.Add('      "search_query": ' + JsonEscape(Msg.SearchQuery) + ',');
       SL.Add('      "text": ' + JsonEscape(Msg.Text) + ',');
       SL.Add('      "images": [');
       for J := 0 to Msg.ImageCount - 1 do

@@ -1,0 +1,189 @@
+object SearchConfigForm: TSearchConfigForm
+  Left = 220
+  Top = 120
+  BorderIcons = [biSystemMenu]
+  BorderStyle = bsDialog
+  Caption = 'ZSearch 联动设置 · Z-AgentChat'
+  ClientHeight = 486
+  ClientWidth = 640
+  Color = clBtnFace
+  DoubleBuffered = True
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -14
+  Font.Name = 'Microsoft YaHei UI'
+  Font.Style = []
+  Position = poOwnerFormCenter
+  OnCreate = FormCreate
+  object LblTitle: TLabel
+    Left = 28
+    Top = 16
+    Width = 300
+    Height = 28
+    Caption = '联网搜索联动（ZSearch Studio）'
+    Font.Height = -21
+    Font.Name = 'Microsoft YaHei UI'
+    Font.Style = [fsBold]
+    ParentFont = False
+  end
+  object LblSub: TLabel
+    Left = 28
+    Top = 50
+    Width = 584
+    Height = 20
+    AutoSize = False
+    Caption = '对话时由 Agent 判断是否需要联网，再调用 ZSearch Studio 多引擎搜索并带引用回答。'
+    Font.Height = -12
+    Font.Style = []
+    ParentFont = False
+  end
+  object LblMode: TLabel
+    Left = 28
+    Top = 84
+    Width = 140
+    Height = 18
+    Caption = '联网搜索模式'
+  end
+  object CbMode: TComboBox
+    Left = 28
+    Top = 104
+    Width = 584
+    Height = 30
+    Style = csDropDownList
+    TabOrder = 0
+  end
+  object LblModeHint: TLabel
+    Left = 28
+    Top = 140
+    Width = 584
+    Height = 36
+    AutoSize = False
+    WordWrap = True
+    Caption = '自动判断：由当前模型决定是否搜索，普通闲聊不打扰；总是联网：每轮都搜索；关闭联网：只做普通对话。'
+    Font.Height = -12
+    Font.Style = []
+    ParentFont = False
+  end
+  object LblExe: TLabel
+    Left = 28
+    Top = 184
+    Width = 220
+    Height = 18
+    Caption = 'ZSearch Studio 可执行文件（留空自动探测）'
+  end
+  object EdExe: TEdit
+    Left = 28
+    Top = 204
+    Width = 470
+    Height = 30
+    TabOrder = 1
+  end
+  object BtnDetect: TButton
+    Left = 504
+    Top = 203
+    Width = 108
+    Height = 32
+    Caption = '自动检测'
+    TabOrder = 2
+    OnClick = BtnDetectClick
+  end
+  object LblExeHint: TLabel
+    Left = 28
+    Top = 240
+    Width = 584
+    Height = 20
+    AutoSize = False
+    Caption = '优先读取 ZSEARCH_EXE 环境变量，再在安装目录、本机程序和注册表中查找。'
+    Font.Height = -12
+    Font.Style = []
+    ParentFont = False
+  end
+  object LblEngines: TLabel
+    Left = 28
+    Top = 266
+    Width = 240
+    Height = 18
+    Caption = '指定搜索引擎（留空由 Agent 自由选择）'
+  end
+  object EdEngines: TEdit
+    Left = 28
+    Top = 286
+    Width = 584
+    Height = 30
+    TabOrder = 3
+  end
+  object LblEnginesHint: TLabel
+    Left = 28
+    Top = 322
+    Width = 584
+    Height = 20
+    AutoSize = False
+    Caption = '可选：bing, baidu, so360, quark, github, arxiv, hackernews, limetorrents, magnet_meta, bing_image（逗号分隔）'
+    Font.Height = -12
+    Font.Style = []
+    ParentFont = False
+  end
+  object LblTimeout: TLabel
+    Left = 28
+    Top = 352
+    Width = 160
+    Height = 18
+    Caption = '单次搜索超时（秒）'
+  end
+  object EdTimeout: TEdit
+    Left = 28
+    Top = 372
+    Width = 120
+    Height = 30
+    TabOrder = 4
+  end
+  object LblTimeoutHint: TLabel
+    Left = 164
+    Top = 378
+    Width = 285
+    Height = 18
+    Caption = '建议 45–90；多引擎聚合与页面抓取会占用数秒'
+    Font.Height = -12
+    Font.Style = []
+    ParentFont = False
+  end
+  object BtnOpen: TButton
+    Left = 470
+    Top = 368
+    Width = 142
+    Height = 32
+    Caption = '打开 ZSearch Studio'
+    TabOrder = 5
+    OnClick = BtnOpenClick
+  end
+  object LblStatus: TLabel
+    Left = 28
+    Top = 414
+    Width = 584
+    Height = 20
+    AutoSize = False
+    Font.Height = -12
+    Font.Style = []
+    ParentFont = False
+  end
+  object BtnCancel: TButton
+    Left = 404
+    Top = 434
+    Width = 100
+    Height = 34
+    Cancel = True
+    Caption = '取消'
+    TabOrder = 6
+    OnClick = BtnCancelClick
+  end
+  object BtnSave: TButton
+    Left = 512
+    Top = 434
+    Width = 100
+    Height = 34
+    Caption = '保存并应用'
+    Default = True
+    TabOrder = 7
+    OnClick = BtnSaveClick
+  end
+end

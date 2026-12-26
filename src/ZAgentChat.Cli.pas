@@ -24,10 +24,10 @@ implementation
 uses
   Classes, SysUtils, Graphics, fpjson,
   ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.ConsoleIO, ZAgentChat.Api,
-  ZAgentChat.Runtime, ZAgentChat.Models, ZAgentChat.Files;
+  ZAgentChat.Runtime, ZAgentChat.Models, ZAgentChat.Files, ZAgentChat.Search;
 
 const
-  AppVersion = '3.0.0';
+  AppVersion = '3.1.0';
   TinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -68,9 +68,10 @@ begin
     Exit;
   // --ask=... forms
   if (ParamCount > 0) and ((Copy(ParamStr(1), 1, 6) = '--ask=') or
-    (Copy(ParamStr(1), 1, 17) = '--download-model=')) then
+    (Copy(ParamStr(1), 1, 17) = '--download-model=') or
+    (Copy(ParamStr(1), 1, 15) = '--search-probe=')) then
     Exit(True);
-  if HasFlag('--download-model') then
+  if HasFlag('--download-model') or HasFlag('--search-probe') then
     Exit(True);
 end;
 
@@ -157,6 +158,16 @@ begin
     'data: [DONE]' + #10 + #10;
 end;
 
+function ArrHas(const AList: TStringArray; const AValue: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(AList) do
+    if SameText(AList[I], AValue) then
+      Exit(True);
+end;
+
 function RunSmoke: Integer;
 var
   RawBytes, DecBack: TBytes;
@@ -183,6 +194,9 @@ var
   Paths: TRuntimePaths;
   Ag: string;
   DefItem: TCatalogItem;
+  Plan: TSearchPlan;
+  OutFit: TSearchOutcome;
+  StSearch, StSearch2: TAppSettings;
 begin
   GChecks := 0;
   GFail := 0;
@@ -577,6 +591,77 @@ begin
   Chk(MakeSessionTitleEx('', False, True, 'smoke_sample.pas') = 'smoke_sample.pas',
     'v2.1 file-only session title');
 
+  // 13. v3.1 ZSearch Studio bridge: mode chips, planner parsing, context block, settings
+  Chk(SearchModeFromStr('always') = smAlways, 'v3.1 search mode parse always');
+  Chk(SearchModeFromStr('off') = smOff, 'v3.1 search mode parse off');
+  Chk(SearchModeFromStr('auto') = smAuto, 'v3.1 search mode parse default auto');
+  Chk(SearchModeToStr(smOff) = 'off', 'v3.1 search mode serialize');
+  Chk(SearchNextMode(smAuto) = smAlways, 'v3.1 search chip cycles auto to always');
+  Chk(SearchNextMode(smAlways) = smOff, 'v3.1 search chip cycles always to off');
+  Chk(SearchNextMode(smOff) = smAuto, 'v3.1 search chip cycles off to auto');
+  Chk(SearchModeChipText(smAuto) = '联网·自动', 'v3.1 search chip text');
+  Chk(SearchKnownEngine('bing') and SearchKnownEngine('magnet_meta') and
+    (not SearchKnownEngine('google')), 'v3.1 search engine whitelist');
+  Chk(SearchHeuristicShouldSearch('帮我搜索一下最新版本的 Lazarus 发布信息'), 'v3.1 heuristic triggers on fresh info');
+  Chk(SearchHeuristicShouldSearch('找一下 linux.do 链接'), 'v3.1 heuristic triggers on site lookup');
+  Chk(not SearchHeuristicShouldSearch('把这段话改得更礼貌一些'), 'v3.1 heuristic skips pure rewriting');
+
+  Plan := SearchHeuristicPlan('想下载 4K 电影磁力种子', '', False);
+  Chk(Plan.NeedSearch, 'v3.1 heuristic plan needs search for resources');
+  Chk((Length(Plan.Queries) = 1) and (Pos('4K', Plan.Queries[0]) > 0), 'v3.1 heuristic plan builds query');
+  Chk(ArrHas(Plan.Engines, 'bing') and ArrHas(Plan.Engines, 'baidu') and
+    ArrHas(Plan.Engines, 'limetorrents') and ArrHas(Plan.Engines, 'magnet_meta'),
+    'v3.1 heuristic plan picks resource engines');
+  Plan := SearchHeuristicPlan('随便写一句文案', 'github, invalid_engine', False);
+  Chk((not Plan.NeedSearch) and (Length(Plan.Engines) = 1) and ArrHas(Plan.Engines, 'github'),
+    'v3.1 engine override filters unknown ids');
+
+  Chk(ParseSearchPlanJSON('```json' + #10 +
+    '{"need_search":true,"queries":["Lazarus 3.2 release","lazarus github"],' +
+    '"engines":["bing","github","unknown_engine"],"reason":"latest"}' + #10 + '```',
+    'Lazarus 最新版', Plan), 'v3.1 planner JSON with fences parses');
+  Chk(Plan.NeedSearch and (Length(Plan.Queries) = 2) and (Plan.Reason = 'latest') and
+    ArrHas(Plan.Engines, 'bing') and ArrHas(Plan.Engines, 'github') and
+    (not ArrHas(Plan.Engines, 'unknown_engine')), 'v3.1 planner JSON fields filtered');
+  Chk(ParseSearchPlanJSON('{"needSearch":false,"queries":[],"engines":[]}',
+    '你好', Plan) and (not Plan.NeedSearch), 'v3.1 planner can skip casual chat');
+  Chk(not ParseSearchPlanJSON('not json at all', 'x', Plan), 'v3.1 planner rejects junk');
+
+  OutFit := Default(TSearchOutcome);
+  OutFit.Ok := True;
+  OutFit.Query := 'Lazarus 3.2';
+  OutFit.Note := '已联网搜索 · 1 条来源';
+  SetLength(OutFit.Sources, 1);
+  OutFit.Sources[0] := Default(TSearchSource);
+  OutFit.Sources[0].Title := 'Lazarus 3.2 Release';
+  OutFit.Sources[0].Url := 'https://example.org/lazarus';
+  OutFit.Sources[0].Engine := 'bing';
+  OutFit.Sources[0].ResultTypeLabel := '网页';
+  OutFit.Sources[0].Snippet := '示例摘要';
+  Ag := BuildSearchContext(OutFit, 6);
+  Chk((Pos('共 1 条', Ag) > 0) and (Pos('[1] Lazarus 3.2 Release', Ag) > 0) and
+    (Pos('链接：https://example.org/lazarus', Ag) > 0) and (Pos('来源：bing · 网页', Ag) > 0) and
+    (Pos('标注对应编号', Ag) > 0), 'v3.1 search context carries numbered citations');
+
+  StSearch := TAppSettings.Create;
+  StSearch2 := TAppSettings.Create;
+  try
+    TmpSettings := IncludeTrailingPathDelimiter(AppDataDir) + 'smoke_search_cfg.tmp';
+    StSearch.SearchMode := 'always';
+    StSearch.SearchExe := 'app\zsearch.exe';
+    StSearch.SearchEngines := 'bing,baidu,github';
+    StSearch.SearchTimeoutSec := 75;
+    StSearch.Save(TmpSettings);
+    StSearch2.Load(TmpSettings);
+    Chk((StSearch2.SearchMode = 'always') and (StSearch2.SearchExe = 'app\zsearch.exe') and
+      (StSearch2.SearchEngines = 'bing,baidu,github') and (StSearch2.SearchTimeoutSec = 75),
+      'v3.1 search settings round-trip');
+    DeleteFile(TmpSettings);
+  finally
+    StSearch.Free;
+    StSearch2.Free;
+  end;
+
   ConOutLn(Format('SMOKE %s checks=%d failed=%d', ['RESULT:', GChecks, GFail]));
   if GFail = 0 then
     ConOutLn('SMOKE OK checks=' + IntToStr(GChecks) + ' failed=0')
@@ -951,6 +1036,126 @@ begin
   end;
 end;
 
+type
+  TSearchProbeSink = class
+    procedure OnDone(AJob: TSearchJobThread);
+  end;
+
+var
+  GSearchProbeDone: Boolean = False;
+  GSearchProbeSink: TSearchProbeSink = nil;
+  GSearchProbeOutcome: TSearchOutcome;
+
+procedure TSearchProbeSink.OnDone(AJob: TSearchJobThread);
+begin
+  if AJob <> nil then
+    GSearchProbeOutcome := AJob.Outcome;
+  GSearchProbeDone := True;
+end;
+
+function ProbeBoolStr(AValue: Boolean): string;
+begin
+  if AValue then
+    Result := 'true'
+  else
+    Result := 'false';
+end;
+
+function RunSearchProbe: Integer;
+var
+  Question, ExePath, ContextFile, BaseURL, ApiKey, Model, ModeStr: string;
+  EnginesOverride, TmpVal: string;
+  TimeoutSec, I: Integer;
+  St: TAppSettings;
+  Job: TSearchJobThread;
+  T0: QWord;
+begin
+  if not GetParamValue('--search-probe', Question) or (Trim(Question) = '') then
+  begin
+    ConOutLn('ERROR: --search-probe requires a question');
+    Exit(2);
+  end;
+  St := TAppSettings.Create;
+  try
+    St.Load(SettingsFile);
+    BaseURL := St.BaseURL;
+    ApiKey := St.ApiKey;
+    Model := St.Model;
+    ModeStr := St.SearchMode;
+    EnginesOverride := St.SearchEngines;
+    TimeoutSec := St.SearchTimeoutSec;
+    ExePath := St.SearchExe;
+    GetParamValue('--base', BaseURL);
+    GetParamValue('--key', ApiKey);
+    GetParamValue('--model', Model);
+    GetParamValue('--mode', ModeStr);
+    GetParamValue('--engines', EnginesOverride);
+    GetParamValue('--exe', ExePath);
+    if GetParamValue('--timeout', TmpVal) then
+    begin
+      I := StrToIntDef(Trim(TmpVal), TimeoutSec);
+      if (I >= 15) and (I <= 300) then
+        TimeoutSec := I;
+    end;
+    ContextFile := '';
+    GetParamValue('--context-out', ContextFile);
+  finally
+    St.Free;
+  end;
+  if Trim(ExePath) = '' then
+    ExePath := LocateZSearchExe('');
+  if (Trim(ExePath) = '') or (not FileExists(ExePath)) then
+  begin
+    ConOutLn('ERROR: zsearch.exe not found; pass --exe=<path> or set ZSEARCH_EXE');
+    Exit(3);
+  end;
+  GSearchProbeDone := False;
+  GSearchProbeOutcome := Default(TSearchOutcome);
+  if GSearchProbeSink = nil then
+    GSearchProbeSink := TSearchProbeSink.Create;
+  Job := TSearchJobThread.Create(BaseURL, ApiKey, Model, ModeStr, ExePath,
+    EnginesOverride, Question, '', TimeoutSec, @GSearchProbeSink.OnDone);
+  Job.Start;
+  T0 := GetTickCount64;
+  while (not GSearchProbeDone) and (GetTickCount64 - T0 < QWord((TimeoutSec + 50) * 1000)) do
+  begin
+    CheckSynchronize(25);
+    Sleep(10);
+  end;
+  if not GSearchProbeDone then
+  begin
+    Job.RequestCancel;
+    ConOutLn('ERROR: search probe timed out in host');
+    Exit(4);
+  end;
+  ConOutLn('PROBE ok=' + ProbeBoolStr(GSearchProbeOutcome.Ok) +
+    ' skipped=' + ProbeBoolStr(GSearchProbeOutcome.Skipped) +
+    ' elapsed_ms=' + IntToStr(GSearchProbeOutcome.ElapsedMs));
+  ConOutLn('planner=' + GSearchProbeOutcome.Planner);
+  ConOutLn('rationale=' + GSearchProbeOutcome.Rationale);
+  ConOutLn('error=' + GSearchProbeOutcome.Error);
+  ConOutLn('note=' + GSearchProbeOutcome.Note);
+  ConOutLn('queries=' + IntToStr(Length(GSearchProbeOutcome.Queries)));
+  for I := 0 to High(GSearchProbeOutcome.Queries) do
+    ConOutLn('  q' + IntToStr(I + 1) + '=' + GSearchProbeOutcome.Queries[I]);
+  ConOutLn('engines=' + IntToStr(Length(GSearchProbeOutcome.Engines)));
+  for I := 0 to High(GSearchProbeOutcome.Engines) do
+    ConOutLn('  ' + GSearchProbeOutcome.Engines[I]);
+  ConOutLn('sources=' + IntToStr(Length(GSearchProbeOutcome.Sources)));
+  for I := 0 to High(GSearchProbeOutcome.Sources) do
+  begin
+    ConOutLn('  [' + IntToStr(I + 1) + '] ' + GSearchProbeOutcome.Sources[I].Title);
+    ConOutLn('      ' + GSearchProbeOutcome.Sources[I].Engine + ' | ' +
+      GSearchProbeOutcome.Sources[I].ResultTypeLabel + ' | ' + GSearchProbeOutcome.Sources[I].Url);
+  end;
+  if (ContextFile <> '') and (GSearchProbeOutcome.Context <> '') then
+    WriteTextFileUtf8(ContextFile, GSearchProbeOutcome.Context);
+  if GSearchProbeOutcome.Ok then
+    Result := 0
+  else
+    Result := 1;
+end;
+
 function RunCli: Integer;
 var
   Val: string;
@@ -971,6 +1176,7 @@ begin
     ConOutLn('  Z-AgentChat.exe --download-model=<id> 下载目录中的模型到数据目录');
     ConOutLn('  Z-AgentChat.exe --runtime-status      查看内置运行时与本地模型状态');
     ConOutLn('  Z-AgentChat.exe --smoke               内置自测（不访问网络）');
+    ConOutLn('  Z-AgentChat.exe --search-probe="问题"  调用 ZSearch Studio 引擎池做一次联网搜索诊断');
     ConOutLn('  Z-AgentChat.exe --demo-shot=out.png --theme=light|dark   生成演示界面截图');
     ConOutLn('  Z-AgentChat.exe --version');
     Exit(0);
@@ -985,6 +1191,8 @@ begin
     Exit(RunRuntimeStatus);
   if HasFlag('--download-model') or GetParamValue('--download-model', Val) then
     Exit(RunDownloadModel);
+  if HasFlag('--search-probe') or GetParamValue('--search-probe', Val) then
+    Exit(RunSearchProbe);
   if GetParamValue('--ask', Val) then
     Exit(RunAsk);
   Result := 0;

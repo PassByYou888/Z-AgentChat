@@ -70,6 +70,9 @@ type
     FIsError: Boolean;
     FRagNote: string;
     FRagContext: string;
+    FSearchNote: string;
+    FSearchContext: string;
+    FSearchQuery: string;
     FImages: TList;
     FFiles: TList;
     function GetImageCount: Integer;
@@ -90,6 +93,9 @@ type
     property IsError: Boolean read FIsError write FIsError;
     property RagNote: string read FRagNote write FRagNote;
     property RagContext: string read FRagContext write FRagContext;
+    property SearchNote: string read FSearchNote write FSearchNote;
+    property SearchContext: string read FSearchContext write FSearchContext;
+    property SearchQuery: string read FSearchQuery write FSearchQuery;
     property ImageCount: Integer read GetImageCount;
     property Images[AIndex: Integer]: TChatImage read GetImage;
     property FileCount: Integer read GetFileCount;

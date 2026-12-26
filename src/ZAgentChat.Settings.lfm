@@ -309,6 +309,15 @@ object SettingsForm: TSettingsForm
     TabOrder = 18
     OnClick = BtnResetClick
   end
+  object BtnZSearch: TButton
+    Left = 168
+    Top = 736
+    Width = 128
+    Height = 36
+    Caption = 'ZSearch 联动…'
+    TabOrder = 21
+    OnClick = BtnZSearchClick
+  end
   object BtnCancel: TButton
     Left = 404
     Top = 736

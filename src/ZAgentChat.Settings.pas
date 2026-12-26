@@ -15,7 +15,8 @@ interface
 
 uses
   Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls,
-  ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.Api, ZAgentChat.Theme;
+  ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.Api, ZAgentChat.Theme,
+  ZAgentChat.SearchConfigForm;
 
 type
   TSettingsForm = class(TForm)
@@ -57,16 +58,19 @@ type
     CbTheme: TComboBox;
     LblStatus: TLabel;
     BtnReset: TButton;
+    BtnZSearch: TButton;
     BtnCancel: TButton;
     BtnSave: TButton;
     procedure FormCreate(Sender: TObject);
     procedure BtnTestClick(Sender: TObject);
     procedure BtnResetClick(Sender: TObject);
+    procedure BtnZSearchClick(Sender: TObject);
     procedure BtnCancelClick(Sender: TObject);
     procedure BtnSaveClick(Sender: TObject);
   private
     FTheme: TThemeKind;
     FModels: TModelInfoArray;
+    FSourceSettings: TAppSettings;
     procedure ApplyTheme;
     procedure FillModels(const ASelect: string);
     procedure ShowStatus(const AText: string; AKind: TThemeKind; AIsError: Boolean);
@@ -212,6 +216,7 @@ end;
 procedure TSettingsForm.LoadFromSettings(ASettings: TAppSettings; const AModels: TModelInfoArray; ATheme: TThemeKind);
 begin
   FTheme := ATheme;
+  FSourceSettings := ASettings;
   FModels := AModels;
   EdBaseURL.Text := ASettings.BaseURL;
   EdApiKey.Text := ASettings.ApiKey;
@@ -337,6 +342,21 @@ begin
     LblStatus.Font.Color := GetThemePalette(FTheme).TextSub;
   finally
     D.Free;
+  end;
+end;
+
+procedure TSettingsForm.BtnZSearchClick(Sender: TObject);
+var
+  Dlg: TSearchConfigForm;
+begin
+  if FSourceSettings = nil then Exit;
+  Dlg := TSearchConfigForm.Create(Self);
+  try
+    Dlg.LoadFromConfig(FSourceSettings, FTheme);
+    if Dlg.ShowModal = mrOk then
+      ShowStatus('ZSearch 联动设置已更新，点击“保存并应用”写入配置', FTheme, False);
+  finally
+    Dlg.Free;
   end;
 end;
 
