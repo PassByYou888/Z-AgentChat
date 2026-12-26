@@ -2,7 +2,7 @@
 
 - `architecture.md`：模块分层、关键实现与请求/数据流。
 - `UI_DESIGN.md`：界面布局、绘制分层、命中表、交互与主题调色板角色。
-- `verification.md`：Windows 与 Linux 的验证命令、实测结果与未覆盖边界。
+- `verification.md`：v2.0.0 自动引导、真实对话、智能体工具调用、下载器与安装程序的实测结果与未覆盖边界。
 - `screenshots/zagentchat_light.png`：浅色主题真实客户区截图（1220×820）。
 - `screenshots/zagentchat_dark.png`：深色主题真实客户区截图（1220×820）。
 

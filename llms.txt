@@ -1,64 +1,66 @@
 # Z-AgentChat
 
-> Standalone desktop chat client for the Z-AgentHub relay gateway, written in Lazarus + Free Pascal (LCL). Simple, clean and practical: multi-session chat, streaming replies, Markdown rendering, image understanding and light/dark themes in a single lightweight native window.
+> Ready-to-use desktop AI chat tool in Lazarus + Free Pascal (LCL). Ships a bundled Z-AgentHub agent runtime (MCP tool loop) and local llama.cpp model server; first launch auto-prepares everything and connects to a model — local GGUF, external local OpenAI-compatible service, DeepSeek or OpenAI account.
 
 - Repository: https://github.com/PassByYou888/Z-AgentChat
 - Author: Lao Zhang (PassByYou888), QQ 600585
-- License: MIT (see LICENSE)
-- Version: 1.0.0
-- Language: Object Pascal (Free Pascal 3.2.2 / Lazarus LCL 4.x)
-- Platform: Windows x64 verified (build + runtime + real gateway + screenshots); Linux x86_64 verified (build + console smoke + headless GUI render)
-- No third-party source dependencies, no database, no telemetry
+- License: MIT (see LICENSE); bundled third-party runtime components are listed in THIRD_PARTY_NOTICES.md
+- Version: 2.0.0
+- Language: Object Pascal (Free Pascal 3.2.2 / Lazarus LCL)
+- Platform: Windows x64 verified (build, auto bootstrap, local chat, agent MCP tool call, model download, installer); Linux v2 runtime supervision not verified
 
 ## What it does
 
-- Talks to an OpenAI-compatible Z-AgentHub relay gateway: `GET /v1/models`, `POST /v1/chat/completions` (SSE stream and non-streaming, multimodal `image_url` content).
-- Local sessions: one JSON per session in `data/sessions/`, settings in `data/settings.ini` next to the executable.
-- UI: custom-painted sidebar, top bar, message bubbles and Markdown blocks (headings, bold, italic, inline code, fenced code with language label, lists, quotes, links); native `TMemo` composer; hit-map based mouse handling.
-- Light and dark themes with a unified palette.
-- Image input via "+ Image" button: PNG/JPEG/BMP/GIF encoded as base64 data URL; vision-capable models are flagged in the model list.
-- Settings: gateway URL (default `http://127.0.0.1:19100`), optional Bearer API key, default model, system prompt, history limit, timeout, theme.
-- Keyboard: Enter sends, Shift+Enter newline, Esc stops generation or closes dialog.
+- Zero-config startup: bundled `runtime/` holds Python 3.12.7 embeddable, Z-AgentHub runtime and llama.cpp llama-server. On launch it probes the gateway, auto-downloads the default Qwen3 0.6B GGUF (~610 MB) if no local model exists, starts llama-server on port 18080, then starts the Z-AgentHub relay on port 19100 with MCP tools registered, and uses managed PID files to clean up on exit.
+- Model Center: catalog of 6 GGUF models (qwen3-0.6b, qwen3-1.7b, qwen3-4b-2507, qwen3-4b, qwen3-vl-4b vision, qwen3-8b); ModelScope primary + hf-mirror fallback via bundled Python downloader; scan local GGUF files, switch model, delete, open folder.
+- Model sources: local GGUF (llama-server), external local OpenAI-compatible URL (e.g. LM Studio), DeepSeek API key, OpenAI API key. Bundled relay only exposes configured providers.
+- Agent mode: top-bar chip toggles `z_agenthub_mcp` + `z_agenthub_agent_loop` + `z_agenthub_max_steps` in requests; verified 28 MCP tools registered (web_search, ai_search, fetch_page, calculate, get_current_time, read_text_file, spawn_subagent, run_workflow, ...).
+- Chat: multi-session sidebar, streaming SSE replies, stop/copy, Markdown rendering (headings, bold, inline/fenced code with language label, lists, quotes, links), image input via button or Ctrl+V (up to 4 images, data URL), light/dark themes.
+- Settings: gateway URL/API key, default model, connection test, auto_start/agent_mode/auto_download_model/use_external_local toggles, model ports/context, DeepSeek/OpenAI keys and models, history limit, timeout, theme, system prompt.
+- Keyboard: Enter sends, Shift+Enter newline, Esc stops generation or closes model menu, Ctrl+N new chat.
+
+## Data layout
+
+- `<exe>/data/settings.ini`: UTF-8 key=value settings (gateway, model, API keys, runtime and automation flags).
+- `<exe>/data/sessions/<id>.json`: one JSON file per session.
+- `<exe>/data/models/*.gguf`: downloaded or user-supplied local models.
+- `<exe>/data/logs/`: relay.log, llama-server.log, run_relay.cmd, run_llama.cmd, relay.pid, llama.pid.
 
 ## Source layout
 
-- `src/zagentchat.lpr` — program entry; CLI dispatch or GUI launch; cthreads on UNIX.
-- `src/ZAgentChat.Main.pas` / `.lfm` — main form: layout, paint, hit map, composer, streaming UI.
+- `src/zagentchat.lpr` — entry; CLI dispatch or GUI launch.
+- `src/ZAgentChat.Main.pas` / `.lfm` — main form: paint, hit map, composer, streaming, bootstrap progress view.
 - `src/ZAgentChat.Settings.pas` / `.lfm` — settings dialog.
-- `src/ZAgentChat.Api.pas` — gateway client: SSE parser, worker thread `TChatRequest`, request builder, model list, non-stream helper.
+- `src/ZAgentChat.ModelCenter.pas` / `.lfm` — model center dialog.
+- `src/ZAgentChat.Runtime.pas` — runtime discovery, launcher scripts, PID/port probing, process cleanup.
+- `src/ZAgentChat.Models.pas` — model catalog, downloader, llama starter, bootstrap thread.
+- `src/ZAgentChat.Api.pas` — gateway client: SSE parser, TChatRequest, request builder, model list.
 - `src/ZAgentChat.Store.pas` — session and settings persistence.
-- `src/ZAgentChat.Types.pas` — session/message/image model, UTF-8 helpers, Base64, data URL helpers.
-- `src/ZAgentChat.Markdown.pas` — inline Markdown parser and layout metrics.
-- `src/ZAgentChat.Theme.pas` — light/dark palettes.
-- `src/ZAgentChat.Cli.pas` — CLI: `--smoke`, `--ask`, `--list-models`, `--demo-shot`, `--version`, `--help`.
-- `src/ZAgentChat.ConsoleIO.pas` — console output from GUI-subsystem binary (Windows handle writes, stdout elsewhere).
-- `src/ZAgentChat.Utf8Fix.pas` — Windows-only UTF-8 `CompareText` guard for LCL.
-- `pmmake.pms` — PascalMake project (kind=lcl, output=bin, intdir Temp/dcu/ZAgentChat, apptype=gui).
-
-## Build
-
-- Windows: `pmmake pmmake.pms --build --mode=Release --rebuild` (or open `src/zagentchat.lpi` in Lazarus and build Release).
-- Linux: `fpc -B -O2 -dLCL -dLCLgtk2 -Fusrc -Fu<lcl units> -Fu<lcl gtk2 units> -Fu<lazutils units> -FUunits -oout/zagentchat src/zagentchat.lpr`.
+- `src/ZAgentChat.Types.pas`, `Markdown.pas`, `Theme.pas`, `ConsoleIO.pas`, `Utf8Fix.pas` — supporting units.
+- `src/ZAgentChat.Cli.pas` — CLI: --smoke, --ask, --list-models, --models, --download-model, --runtime-status, --demo-shot.
+- `runtime_files/zagentchat_dl.py` — Python stdlib download helper; `runtime_files/z_agenthub.json` — bundled Z-AgentHub config.
+- `tools/stage_runtime.ps1`, `tools/build_installer.ps1`, `installer/ZAgentChat.iss` — installer pipeline.
 
 ## CLI quick reference
 
-- `zagentchat` — start GUI.
+- `zagentchat` — start GUI (auto bootstrap).
 - `zagentchat --ask="question" [--image=file] [--model=id] [--out=file] [--stream=0] [--timeout=sec] [--base-url=url]` — one-shot chat.
-- `zagentchat --list-models [--out=file]` — list gateway models, marks vision models.
-- `zagentchat --smoke` — 53 offline checks, exit 0 on success.
-- `zagentchat --demo-shot=out.png --theme=light|dark` — capture the demo window.
+- `zagentchat --list-models [--out=file]` — list gateway models and vision flags.
+- `zagentchat --models` — list built-in GGUF catalog.
+- `zagentchat --download-model=<id>` — download catalog model into data\models.
+- `zagentchat --runtime-status` — show bundled runtime status and local models.
+- `zagentchat --smoke` — 84 offline checks, exit 0 on success.
+- `zagentchat --demo-shot=out.png --theme=light|dark` — capture demo window screenshot.
 - `zagentchat --version` / `--help`.
 
 ## Verification summary
 
-- Windows x64 + FPC 3.2.2: pmmake Release build OK; `--smoke` 53/53; real gateway text streaming, non-streaming, vision image recognition and `--list-models` all OK; light/dark screenshots reviewed.
-- Linux x86_64 + FPC 3.2.2 / LCL 4.2 gtk2: full build OK; `--smoke` 53/53; headless Xvfb GUI run rendered a 1220x820 screenshot OK. Interactive desktop testing not covered.
-- Not verified: macOS, BSD, ARM, Delphi.
+- Windows x64 + FPC 3.2.2: pmmake Release build OK; --smoke 84/84; auto bootstrap started llama-server + Z-AgentHub relay on a clean local port; relay reported mcp.connected=true with 28 tools; local Qwen3 0.6B real chat and agent tool call (get_current_time) OK; model download OK; window close killed managed processes; installer built and installed.
+- Linux v1.0 was verified earlier; v2.0 runtime/installer flow not verified on Linux.
 
 ## Docs
 
 - README.md (Chinese) / README_en.md (English)
-- PLATFORM_COMPATIBILITY.md — platform levels and boundaries
-- THIRD_PARTY_NOTICES.md — attribution (FPC RTL/FCL LGPL+exception, LCL modified LGPL; nothing bundled)
+- PLATFORM_COMPATIBILITY.md, THIRD_PARTY_NOTICES.md
 - docs/architecture.md, docs/UI_DESIGN.md, docs/verification.md
 - Screenshots: docs/screenshots/zagentchat_light.png, docs/screenshots/zagentchat_dark.png

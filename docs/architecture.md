@@ -1,98 +1,75 @@
-# 架构说明
+# 架构说明（v2.0）
 
 ## 分层
 
-```mermaid
-flowchart TB
-    LPR["zagentchat.lpr<br/>入口：控制台模式优先，否则启动 GUI"]
-    CLI["ZAgentChat.Cli<br/>--smoke / --ask / --list-models / --demo-shot"]
-    MAIN["ZAgentChat.Main<br/>主窗体：绘制、命中表、输入框、会话操作"]
-    SET["ZAgentChat.Settings<br/>设置对话框"]
-    API["ZAgentChat.Api<br/>HTTP 客户端、SSE 解析、模型列表"]
-    STORE["ZAgentChat.Store<br/>设置与会话 JSON 读写"]
-    TYPES["ZAgentChat.Types<br/>数据模型、UTF-8、Base64、data URL"]
-    THEME["ZAgentChat.Theme<br/>调色板与绘制辅助"]
-    MD["ZAgentChat.Markdown<br/>行内 Markdown 解析"]
-    IO["ZAgentChat.ConsoleIO"]
-    FIX["ZAgentChat.Utf8Fix"]
+| 层 | 单元 | 职责 |
+| --- | --- | --- |
+| 入口 | `zagentchat.lpr` | CLI 分流或启动 LCL 图形程序 |
+| 界面 | `ZAgentChat.Main` | 主窗体自绘、命中表、输入区、启动进度视图 |
+| 界面 | `ZAgentChat.Settings` | 设置对话框（`.lfm` + `.pas`） |
+| 界面 | `ZAgentChat.ModelCenter` | 模型中心对话框（`.lfm` + `.pas`） |
+| 界面 | `ZAgentChat.Theme` / `Markdown` | 调色板与 Markdown 测量绘制 |
+| 核心 | `ZAgentChat.Types` / `Store` | 会话/消息/图片模型、设置与会话持久化 |
+| 核心 | `ZAgentChat.Api` | SSE 解析、聊天线程、模型列表、请求构建 |
+| 运行时 | `ZAgentChat.Runtime` | 运行时探测、启动脚本、PID、端口探测、进程清理 |
+| 运行时 | `ZAgentChat.Models` | 模型目录、下载器、llama 启动线程、自动引导线程 |
+| 工具 | `ZAgentChat.Cli` / `ConsoleIO` / `Utf8Fix` | 命令行模式、控制台输出、UTF-8 守卫 |
 
-    LPR --> CLI
-    LPR --> MAIN
-    LPR --> IO
-    LPR --> FIX
-    CLI --> API
-    CLI --> STORE
-    CLI --> IO
-    MAIN --> API
-    MAIN --> STORE
-    MAIN --> THEME
-    MAIN --> MD
-    MAIN --> SET
-    MAIN --> IO
-    SET --> STORE
-    SET --> API
-    SET --> THEME
-    API --> TYPES
-    STORE --> TYPES
-    MD --> TYPES
-    THEME --> TYPES
+## 运行时目录布局
+
+```text
+<安装目录>\
+  zagentchat.exe
+  runtime\
+    python\python.exe            嵌入式 Python 3.12.7
+    Z-AgentHub\src\*.py          Z-AgentHub 网关与 HubRuntime 源码
+    Z-AgentHub\z_agenthub.json   内置网关默认配置
+    llama\llama-server.exe       llama.cpp 本地推理引擎及 DLL
+    zagentchat_dl.py             模型下载脚本（标准库 urllib）
+  data\
+    settings.ini                 设置
+    sessions\<id>.json           会话
+    models\*.gguf                本地模型
+    logs\                        日志、启动脚本与 PID 文件
 ```
 
-## 关键实现
+`DetectRuntime` 按 `ZAGENTCHAT_RUNTIME` 环境变量 → `<exe>\runtime` → `<exe>\..\runtime` 的顺序定位运行时；开发态直接在 `bin\runtime` 下工作。
 
-### 入口与控制台分发（`zagentchat.lpr`、`ZAgentChat.Cli`）
+## 自动引导流程（TBootstrapThread）
 
-- 程序为 GUI 子系统可执行文件；启动后先调用 `SetMultiByteConversionCodePage(CP_UTF8)` 安装 UTF-8 比较守卫（Windows），再解析命令行。
-- 含 `--smoke`、`--ask`、`--list-models`、`--demo-shot`、`--version`、`--help` 任一参数时进入控制台分支，执行完直接 `Halt`，不打开主窗口；否则调用 `Application.Initialize` 并显示主窗体。
-- 控制台输出由 `ZAgentChat.ConsoleIO` 提供：Windows 下用标准句柄直写 UTF-8 字节（必要时附着父进程控制台），非 Windows 直接写 `StdOut/StdErr`。
+1. `AppIdleEvt` 首次触发：如果 `AutoStart` 为真，主窗体调用 `StartBootstrap` 创建后台线程。
+2. 线程先 `ProbeGateway(BaseURL)`：若已存在外部网关（例如用户自己启动的 19100），直接进入 `ssReady`，不启动任何托管进程。
+3. 否则准备本地模型服务：
+   - 若 `UseExternalLocal` 为真且外部本地地址可达，直接使用；
+   - 否则检测 `llama_port`（默认 18080）：已在运行则复用；未运行则按 `LocalModelFile` → 默认目录模型 → 首个本地模型。若无本地模型且 `AutoDownloadModel` 为真且未配置任何云端 Key，则先下载默认 `qwen3-0.6b`；
+   - 生成 `run_llama.cmd` 并以隐藏 `cmd.exe /S /C` 启动 `llama-server.exe`（参数 `-m --mmproj --host 127.0.0.1 --port 18080 -c 8192 --alias <alias> --jinja -np 1`），轮询 `/v1/models` 直到就绪（最多 180 秒）。
+4. 启动内置网关：生成 `run_relay.cmd`（`chcp 65001`、UTF-8、环境变量传入 `Z_AGENTHUB_BACKEND_URL` 与已配置的云端 Key/模型），执行 `python.exe -X utf8 relay_server.py --hub-config z_agenthub.json --providers <local[,deepseek][,openai]> --default-provider local --host 127.0.0.1 --port <网关端口> --mcp auto`，轮询网关就绪（最多 45 秒）。
+5. 任一阶段失败会读取日志尾部并上报 `ssError`，主界面提示原因。
+6. 进度通过 `Synchronize` 回调 `HandleBootstrapNotify` 更新空状态进度卡片与侧栏进度条。
 
-### 数据模型（`ZAgentChat.Types`）
+## 进程托管与清理
 
-- `TChatImage`：MIME、文件名、data URL，可转换为 `TPicture` 预览。
-- `TChatMessage`：角色（user/assistant）、文本、时间戳（ISO 8601）、图片数组、模型名。
-- `TChatSession`：Id、标题、创建/更新时间、消息列表。
-- 工具函数：UTF-8 字符长度/截取/缩略、Base64 编解码、`DataURLFromFile`（按扩展名识别 PNG/JPEG/GIF/BMP 并提供 Image 不支持的兜底 MIME）、`MakeSessionTitle`。
+- 启动脚本与日志写入 `data\logs\`：`run_llama.cmd`、`run_relay.cmd`、`llama-server.log`、`relay.log`。
+- 启动成功写 `llama.pid` / `relay.pid`；关闭窗口时 `StopManagedRuntime` 读取 PID 并 `taskkill /F /T /PID`，随后删除 PID 文件。
+- 只有程序自己托管的进程有 PID 文件；外部网关与外部本地服务不会被误杀。
 
-### 本地存储（`ZAgentChat.Store`）
+## 模型目录与下载
 
-- 路径：`<exe 目录>/data/settings.ini` 与 `data/sessions/<id>.json`。
-- 设置文件为 UTF-8 `key=value`，含转义处理；会话为 `fpjson` 生成的 JSON（带缩进），加载时容错缺省字段。
-- 会话列表按更新时间倒序加载；删除会话即删除对应 JSON。
+- `Catalog` 固定 6 个项目：`qwen3-0.6b`（默认）、`qwen3-1.7b`、`qwen3-4b-2507`、`qwen3-4b`、`qwen3-vl-4b`（视觉，含 mmproj）、`qwen3-8b`。
+- 下载地址：`https://www.modelscope.cn/models/<repo>/resolve/master/<file>` 为主，`https://hf-mirror.com/<repo>/resolve/main/<file>` 为回退。
+- 下载由 `TModelDownloader` 后台线程调用 `RunPythonDownload`：传入 `--out`（纯 ASCII 文件名，工作目录为模型目录以支持中文路径）、`--expected`、`--url`（可重复），逐行读取 stdout 协议 `PROGRESS recv total` / `DONE path` / `ERROR msg`；取消时终止子进程。
+- 用户自己的 GGUF 放入 `data\models` 后由 `ScanLocalModels` 扫描（跳过 `mmproj` 与 `.part`，自动匹配同名 mmproj）；设置中也可切到外部本地服务。
 
-### 网关客户端（`ZAgentChat.Api`）
+## 请求构建与智能体模式
 
-- 地址归一：`NormalizeBaseURL` 容忍 `host:port`、`/v1`、`/v1/chat/completions` 等写法；`ChatEndpoint`/`ModelsEndpoint` 拼接最终端点。
-- 请求体：`BuildChatRequestJSON` 按历史条数截取上下文，拼系统提示词，图片以 `image_url` + data URL 放入 `content` 数组；流式时 `stream: true`。
-- 流式：`TChatRequest` 线程使用 `fphttpclient`，请求体通过 `RequestBody` 流传入，响应体用自定义 `TSseStream` 逐块转发；`TSseParser` 增量解析 `data:` 行，提取 `choices[0].delta.content`，经 `Synchronize` 回调主线程；`[DONE]` 或流结束触发完成回调。
-- 非流式：`ChatComplete` 取出 `choices[0].message.content`，失败时用 `ExtractApiError` / `FriendlyHttpError` 生成中文可读错误。
-- 模型列表：`FetchModels` 解析 `data[].id`，并识别 `vision_capable`、`vision`、架构字段中是否声明视觉能力。
+- `BuildChatRequestJSON(Session, SystemPrompt, Model, HistoryLimit, Stream, AgentMode, MaxSteps)`：
+  - 始终生成 `model`、`stream`、`messages`；
+  - `AgentMode=True` 时附带 `z_agenthub_mcp: true`、`z_agenthub_agent_loop: true`、`z_agenthub_max_steps`；
+  - `AgentMode=False` 时显式 `z_agenthub_mcp: false`，不附带工具循环字段。
+- 网关收到带 `z_agenthub_mcp` 的请求后，在 relay 内先执行多步工具调用循环，再把最终文本以 SSE 返回客户端；客户端无感知地保持流式显示。
 
-### Markdown 渲染（`ZAgentChat.Markdown`）
+## 设置与模型切换联动
 
-- 解析行内 **粗体**、*斜体*、`行内代码`、[链接](url) 等片段；块级由主窗体在消息排版阶段识别：标题、代码围栏（带语言标签）、无序/有序列表、引用、分隔线，其余为正文。
-- 排版阶段计算每个绘制块的位置与高度（用于滚动范围与命中检测），绘制阶段按主题调色板输出。
-
-### 平台适配（`ConsoleIO`、`Utf8Fix`、`lpr`）
-
-- `Utf8Fix.InstallUtf8CompareTextGuard` 在 Windows 下包装 `widestringmanager.CompareTextAnsiStringProc`：空操作数直接返回，其余调用原实现并兜底纯 Pascal 比较，规避 LCL `UTF8CompareText` 触发的无效句柄错误。
-- `lpr` 在 Unix 下声明 `cthreads`；Windows 专属代码（GDI 截图、剪贴板快捷键、自绘文本度量兼容处理）以 `{$IFDEF MSWINDOWS}` 隔离。
-
-## 配置与数据流
-
-```mermaid
-sequenceDiagram
-    participant U as 用户
-    participant M as 主窗体
-    participant S as Store
-    participant A as Api
-    participant G as 网关
-    U->>M: 输入文字 / 添加图片 / Enter
-    M->>S: 保存当前会话 JSON
-    M->>A: 构造请求并启动流式线程
-    A->>G: POST /v1/chat/completions (stream)
-    G-->>A: SSE data: {...}
-    A-->>M: Synchronize 增量文本
-    M->>M: 重排并重绘消息区
-    A-->>M: 完成（含模型名）
-    M->>S: 保存助手消息
-```
+- 设置保存后比较运行时相关字段（网关、API Key、云端 Key/模型、外部本地地址、端口、自动化开关、模型目录）是否变化：有变化且当前网关是程序托管的，则结束托管 relay（必要时连同 llama），再调用 `StartBootstrap` 重新拉起，保证网关的模型缓存刷新。
+- 模型中心点击“使用此模型”：将 `model=local/<alias>` 写入设置；关闭模型中心后主窗体若发现托管 relay 在运行则以同样方式重启引导。
+- `ResolveDefaultModel` 优先选择 `local/` 前缀模型（其中优先视觉模型），保证未配置云端账号时开箱默认使用本地模型。
