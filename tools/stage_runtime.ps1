@@ -73,6 +73,7 @@ foreach ($doc in 'README.md', 'README_en.md', 'llms.txt', 'LICENSE', 'THIRD_PART
 if ([string]::IsNullOrEmpty($ZSearchPayload)) {
   $candidates = @(
     (Join-Path $RepoRoot 'dist\zsearch-payload'),
+    (Join-Path (Split-Path -Parent $RepoRoot) 'ZSearch-Studio\dist\stage'),
     (Join-Path (Split-Path -Parent $RepoRoot) 'ZSearch-Studio\dist\stage\payload'),
     $env:ZSEARCH_PAYLOAD
   )

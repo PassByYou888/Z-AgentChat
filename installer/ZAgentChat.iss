@@ -8,7 +8,7 @@
 #endif
 
 #define MyAppName "Z-AgentChat"
-#define MyAppVersion "3.1.0"
+#define MyAppVersion "3.2.0"
 #define MyAppPublisher "PassByYou888"
 #define MyAppURL "https://zpascal.net/project.html?id=z-agentchat"
 #define MyAppExeName "zagentchat.exe"
@@ -45,20 +45,28 @@ SetupLogging=yes
 UsePreviousAppDir=yes
 UsePreviousGroup=yes
 UsePreviousTasks=yes
-AppComments=基于 Z-AgentHub 智能体与本地 RAG 知识库运行的桌面 AI 对话工具，内置运行时与 ZSearch Studio 智能联网搜索，安装即用
+AppComments=基于 Z-AgentHub 智能体与本地 RAG 知识库运行的桌面 AI 对话工具，内置运行时；可选安装 ZSearch Studio 独立搜索组件，未安装时自动降级为纯文字对话
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Types]
+Name: "full"; Description: "完整安装（推荐）：Z-AgentChat + ZSearch Studio 搜索组件"
+Name: "lite"; Description: "仅 Z-AgentChat：不内置搜索组件，自动探测外部 ZSearch 或纯文字对话"
+Name: "custom"; Description: "自定义安装"; Flags: iscustom
+
+[Components]
+Name: "zsearch"; Description: "ZSearch Studio 独立搜索工具（可选，默认勾选；不勾选则聊天客户端自动探测外部安装或纯文字运行）"; Types: full; Flags: checkablealone
+
 [Tasks]
 Name: "desktopicon"; Description: "创建 Z-AgentChat 桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
-Name: "desktopicon_zsearch"; Description: "创建 ZSearch Studio 桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
+Name: "desktopicon_zsearch"; Description: "创建 ZSearch Studio 桌面快捷方式"; GroupDescription: "附加任务："; Components: zsearch; Flags: checkedonce
 
 [Files]
 Source: "{#StageDir}\zagentchat.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "{#StageDir}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#StageDir}\zsearch\*"; DestDir: "{app}\zsearch"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\zsearch\*"; DestDir: "{app}\zsearch"; Components: zsearch; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\README_en.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -66,14 +74,15 @@ Source: "{#StageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Z-AgentChat"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\zagentchat.ico"
-Name: "{group}\ZSearch Studio"; Filename: "{app}\zsearch\ZSearch Studio.exe"; WorkingDir: "{app}\zsearch"; IconFilename: "{app}\zsearch\assets\branding\zsearch-studio.ico"
-Name: "{group}\ZSearch Studio 使用手册"; Filename: "{app}\zsearch\docs\USER_MANUAL_zh.pdf"; IconFilename: "{app}\zsearch\assets\branding\zsearch-studio.ico"
+Name: "{group}\ZSearch Studio"; Filename: "{app}\zsearch\ZSearch Studio.exe"; WorkingDir: "{app}\zsearch"; IconFilename: "{app}\zsearch\assets\branding\zsearch-studio.ico"; Components: zsearch
+Name: "{group}\ZSearch Studio 使用手册"; Filename: "{app}\zsearch\docs\USER_MANUAL_zh.pdf"; IconFilename: "{app}\zsearch\assets\branding\zsearch-studio.ico"; Components: zsearch
 Name: "{group}\卸载 Z-AgentChat"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Z-AgentChat"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\zagentchat.ico"; Tasks: desktopicon
-Name: "{autodesktop}\ZSearch Studio"; Filename: "{app}\zsearch\ZSearch Studio.exe"; WorkingDir: "{app}\zsearch"; IconFilename: "{app}\zsearch\assets\branding\zsearch-studio.ico"; Tasks: desktopicon_zsearch
+Name: "{autodesktop}\ZSearch Studio"; Filename: "{app}\zsearch\ZSearch Studio.exe"; WorkingDir: "{app}\zsearch"; IconFilename: "{app}\zsearch\assets\branding\zsearch-studio.ico"; Tasks: desktopicon_zsearch; Components: zsearch
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "立即启动 Z-AgentChat（自动启动内置网关与知识库，首次启动按需下载本地模型）"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\zsearch\ZSearch Studio.exe"; WorkingDir: "{app}\zsearch"; Description: "立即启动 ZSearch Studio（首次启动自选本地模型配置并自动下载）"; Components: zsearch; Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\zsearch"

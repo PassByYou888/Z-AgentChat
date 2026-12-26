@@ -2,18 +2,25 @@
 
 Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：用 **Lazarus + Free Pascal（LCL）** 编写，安装后点开即自动启动内置的 **Z-AgentHub 智能体运行时、本地 RAG 知识库与本地模型推理服务**，不需要用户手动配置环境、命令行或模型路径；日常对话、拖入代码文件/粘贴截图、图片识别、智能体工具调用与本地知识检索都能在同一个原生窗口里完成。
 
-- 版本：**3.1.0**（Ember & Slate 全新界面系统 + 独立应用图标 + 知识库 RAG 工作区 + ZSearch Studio 智能联网搜索联动 + 一键安装内置 Hub/RAG/ZSearch）
+- 版本：**3.2.0**（Ember & Slate 界面系统 + 独立应用图标 + 知识库 RAG 工作区 + ZSearch Studio 自动发现联动 + 可选组件安装）
 - 语言与框架：Object Pascal（Lazarus / FPC 3.2.2，LCL）
 - 界面：`.lfm` 窗体设计文件 + `.pas` 成对实现，原生控件 + 双缓冲 GDI 自绘主界面
 - 后台：内置 Z-AgentHub 中转网关（OpenAI 兼容 `/v1/models`、`/v1/chat/completions`）、MCP 智能体工具循环与本地 RAG 检索（`/v1/rag/status`、`/v1/rag/search`）
 - 数据：纯本地 JSON / INI，无数据库、无遥测
 - 许可：MIT License（见 `LICENSE`）
 
+## v3.2 更新重点
+
+- **安装组件可选**：`ZAgentChat-Setup-3.2.0.exe` 提供「完整安装」（Chat + 可选 ZSearch Studio 搜索组件）、「仅 Chat」（运行时自动发现本机已安装的 ZSearch，找不到则纯文字对话）与「自定义」三种类型；ZSearch Studio 始终可以作为独立安装包单独使用。
+- **自动发现与纯文字回退**：Z-AgentChat 启动及发送时自动探测 ZSearch Studio（同目录 `zsearch\app\zsearch.exe`、环境变量 `ZSEARCH_EXE`、卸载注册表等）；找到即接入联网搜索，找不到则保持完整对话体验并明确提示，不阻塞主流程。
+- **与 ZSearch Studio 1.4 体验统一**：共用 Ember & Slate 视觉体系、独立品牌图标与统一风格安装程序；ZSearch 精简模型则自动拒绝 AI 检索，改用纯文本处理，不编造来源。
+- **兼容保留**：继续支持「联网·自动 / 总是 / 关闭」胶囊、`--search-probe` 诊断与 `--smoke` 119 项离线检查。
+
 ## v3.1 更新重点
 
 - **与 ZSearch Studio 双向联动**：顶栏新增「联网·自动 / 总是 / 关闭」胶囊；对话发送时由本地/DeepSeek 模型判断是否需要联网，需要时后台调用本机 ZSearch Studio 的 CLI、14 引擎插件、边搜边爬与反馈过滤链，按问题规划多条检索式并选源，再把带编号的来源上下文注入回答，卡片显示「已联网搜索 · N 条来源」徽标与 `[1][2]` 引用；点击徽标可反向打开 ZSearch Studio 并带入检索词。
 - **ZSearch 联动设置**：设置对话框新增「ZSearch 联动…」入口（独立 `.lfm + .pas` 窗体），可配置联网模式、ZSearch 可执行文件路径（支持自动探测安装目录、同目录 `zsearch\app\zsearch.exe`、环境变量 `ZSEARCH_EXE` 与卸载注册表）、引擎覆盖与超时；命令面板 `Ctrl K` 新增「ZSearch 联动设置…」「打开 ZSearch Studio」。
-- **开箱即用整合安装包**：`ZAgentChat-Setup-3.1.0.exe` 内置 ZSearch Studio（主程序、启动器、搜索内核、内置运行时与文档），安装后本机对话即可直接触发深度搜索；ZSearch Studio 另有独立安装包 `ZSearchStudio-Setup-1.3.0.exe`，可单装或与 Z-AgentChat 联动。
+- **开箱即用整合安装包**：`ZAgentChat-Setup-3.1.0.exe` 内置 ZSearch Studio（主程序、启动器、搜索内核、内置运行时与文档），安装后本机对话即可直接触发深度搜索；ZSearch Studio 另有独立安装包 `ZSearchStudio-Setup-1.3.0.exe`，可单装或与 Z-AgentChat 联动。v3.2.0 起该组件改为可选安装，独立安装包升级为 `ZSearchStudio-Setup-1.4.0.exe`。
 - **命令行诊断与自测**：新增 `--search-probe="问题"` 实跑诊断（输出 planner、queries、engines、sources 与引用上下文）；`--smoke` 扩展至 119 项离线检查（含联网模式解析、引擎白名单、启发式触发、LLM JSON 解析与设置持久化）。
 
 ## v3.0 更新重点
@@ -64,7 +71,7 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：
 
 ## 安装与使用（Windows x64）
 
-1. 从发布页下载安装包 `ZAgentChat-Setup-3.1.0.exe`（GitHub Releases、Gitee Releases 或 zpascal.net 运营站项目页），双击按向导安装；默认安装到当前用户目录 `%LOCALAPPDATA%\Programs\Z-AgentChat`，无需管理员权限。
+1. 从发布页下载安装包 `ZAgentChat-Setup-3.2.0.exe`（GitHub Releases、Gitee Releases 或 zpascal.net 运营站项目页），双击按向导安装；默认安装到当前用户目录 `%LOCALAPPDATA%\Programs\Z-AgentChat`，无需管理员权限。向导可选择完整安装（含 ZSearch 搜索组件）、仅 Chat 或自定义组件。
 2. 安装向导结束后取消或勾选“立即启动 Z-AgentChat”，程序会自动完成运行时与默认模型准备（首次下载约 610 MB，取决于网速；之后启动仅需数秒）。
 3. 在输入框直接提问，`Enter` 发送、`Shift+Enter` 换行；拖入代码/配置文件或 `Ctrl+V` 粘贴截图，附件会显示在输入框上方；需要识图时切换到带“识图”标记的模型（如 Qwen3-VL 4B）。左侧 Rail 切到“知识库”可导入文档并检索；`Ctrl K` 打开命令面板。
 4. 想用云端大模型：打开“设置”，填入 DeepSeek 或 OpenAI 的 API Key（可选模型名与接口地址），保存后自动重启网关，在顶栏模型胶囊里选择对应模型即可。
@@ -204,8 +211,8 @@ cd src; lazbuild --bm=Release zagentchat.lpi
 pwsh -File tools\stage_runtime.ps1
 # 2. 调用 Inno Setup 7 生成单文件安装程序到 Temp\release，同时可选生成便携 zip
 pwsh -File tools\build_installer.ps1 -Iscc "ISCC.exe" -PortableZip
-# 产物：Temp\release\ZAgentChat-Setup-3.1.0.exe
-#       Temp\release\zagentchat-win64-v3.1.0-portable.zip
+# 产物：Temp\release\ZAgentChat-Setup-3.2.0.exe
+#       Temp\release\zagentchat-win64-v3.2.0-portable.zip
 ```
 
 安装程序为每个当前用户安装（`PrivilegesRequired=lowest`），文件清单见 `installer\ZAgentChat.iss`。

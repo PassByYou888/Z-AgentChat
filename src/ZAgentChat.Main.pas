@@ -3077,8 +3077,8 @@ begin
   DrawMoonGlyph(Canvas, RAIL_W div 2, H - 41, MixColor(P.RailText, P.RailMuted, 0.25),
     FTheme = tkDark, P.Rail);
   AddHit(hkTheme, FThemeBtnRect, -1);
-  DrawTextAt(Canvas, (RAIL_W - TextWidthOf(Canvas, 'v3.1', 7.2, False)) div 2, H - 16,
-    'v3.1', P.RailMuted, 7.2);
+  DrawTextAt(Canvas, (RAIL_W - TextWidthOf(Canvas, 'v3.2', 7.2, False)) div 2, H - 16,
+    'v3.2', P.RailMuted, 7.2);
 end;
 
 procedure TAgentChatForm.DrawSidebarStatusCard;
@@ -3179,7 +3179,7 @@ begin
   // brand block
   DrawBrandGlyph(Canvas, RAIL_W + 16, 18, 34, P);
   DrawTextAt(Canvas, RAIL_W + 60, 15, 'Z-AgentChat', P.Text, 13, True);
-  DrawTextAt(Canvas, RAIL_W + 60, 39, '桌面智能工作台 · v3.1', P.TextSub, 8.2);
+  DrawTextAt(Canvas, RAIL_W + 60, 39, '桌面智能工作台 · v3.2', P.TextSub, 8.2);
 
   // new chat button
   FNewChatRect := Rct(RAIL_W + 16, 74, LEFT_W - 16, 116);

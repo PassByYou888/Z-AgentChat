@@ -2,12 +2,19 @@
 
 Z-AgentChat is a **ready-to-use desktop AI chat and knowledge workbench** written in **Lazarus + Free Pascal (LCL)**. After installation, launching the app automatically starts a bundled **Z-AgentHub agent runtime, local RAG knowledge base and local model server** — no manual environment setup, command line, or model path configuration is needed. Everyday chat, drag-and-drop code files, pasted screenshots, image understanding, agent tool calling and local knowledge retrieval all happen in one native window.
 
-- Version: **3.1.0** (Ember & Slate UI system + dedicated app icon + RAG knowledge workspace + one-click installer with bundled Hub/RAG)
+- Version: **3.2.0** (Ember & Slate UI system + dedicated app icon + RAG workspace + optional ZSearch Studio component and auto-discovery)
 - Language / framework: Object Pascal (Lazarus / FPC 3.2.2, LCL)
 - UI: paired `.lfm` forms + `.pas` code; native controls with a double-buffered GDI custom-drawn main window
 - Backend: bundled Z-AgentHub relay (OpenAI-compatible `/v1/models`, `/v1/chat/completions`), MCP agent tool loop and local RAG retrieval (`/v1/rag/status`, `/v1/rag/search`)
 - Storage: local JSON / INI files only, no database, no telemetry
 - License: MIT (see `LICENSE`)
+
+## What's new in 3.2
+
+- **Selectable installer components**: `ZAgentChat-Setup-3.2.0.exe` offers Full (Chat + optional ZSearch Studio), Lite (Chat only; auto-discovers an installed ZSearch) and Custom setups. ZSearch Studio remains a standalone product with its own installer.
+- **Auto-discovery with text-only fallback**: at startup and before search, Z-AgentChat probes for ZSearch Studio (sibling `zsearch\app\zsearch.exe`, `ZSEARCH_EXE`, uninstall registry). If found it enables deep web search; if not it falls back cleanly to text chat.
+- **Unified experience with ZSearch Studio 1.4**: shared Ember & Slate visual language, dedicated brand icons and matching installers; when ZSearch runs in rule-only mode, Z-AgentChat explains that AI search is unavailable instead of fabricating sources.
+- **Retained capabilities**: Auto/Always/Off web-search modes, `--search-probe` diagnostics and 119 offline `--smoke` checks.
 
 ## What's new in 3.0
 
