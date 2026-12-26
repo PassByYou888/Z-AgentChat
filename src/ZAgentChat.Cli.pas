@@ -23,10 +23,11 @@ implementation
 
 uses
   Classes, SysUtils, Graphics, fpjson,
-  ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.ConsoleIO, ZAgentChat.Api;
+  ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.ConsoleIO, ZAgentChat.Api,
+  ZAgentChat.Runtime, ZAgentChat.Models;
 
 const
-  AppVersion = '1.0.0';
+  AppVersion = '2.0.0';
   TinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -61,11 +62,15 @@ end;
 function WantsCli: Boolean;
 begin
   Result := HasFlag('--smoke') or HasFlag('--ask') or HasFlag('--list-models') or
-    HasFlag('--help') or HasFlag('--version') or HasFlag('-h') or HasFlag('--cli-selftest');
+    HasFlag('--help') or HasFlag('--version') or HasFlag('-h') or HasFlag('--cli-selftest') or
+    HasFlag('--models') or HasFlag('--runtime-status');
   if Result then
     Exit;
   // --ask=... forms
-  if (ParamCount > 0) and (Copy(ParamStr(1), 1, 6) = '--ask=') then
+  if (ParamCount > 0) and ((Copy(ParamStr(1), 1, 6) = '--ask=') or
+    (Copy(ParamStr(1), 1, 17) = '--download-model=')) then
+    Exit(True);
+  if HasFlag('--download-model') then
     Exit(True);
 end;
 
@@ -172,6 +177,10 @@ var
   Models: TModelInfoArray;
   TmpSettings, TmpSess: string;
   Loaded: TChatSession;
+  Cat: TCatalogArray;
+  Paths: TRuntimePaths;
+  Ag: string;
+  DefItem: TCatalogItem;
 begin
   GChecks := 0;
   GFail := 0;
@@ -387,6 +396,106 @@ begin
   // 10. string compare used by header lookups (guarded against the LCL/Windows fault)
   Chk(CompareText('Content-Length', 'Content-Type') <> 0, 'ansi compare text distinguishes header names');
   Chk(CompareText('', 'a') < 0, 'ansi compare text handles empty left operand');
+
+  // 11. v2 automation: settings defaults, agent request, catalog and runtime layout
+  St := TAppSettings.Create;
+  try
+    Chk(St.AutoStart and St.AgentMode and St.AutoDownloadModel, 'v2 automation defaults enabled');
+    Chk(St.LlamaPort = 18080, 'v2 default llama port is 18080');
+    Chk(St.LlamaContext = 8192, 'v2 default llama context is 8192');
+    Chk(St.DeepSeekModel = 'deepseek-chat', 'v2 default deepseek model');
+    Chk(St.OpenAIModel = 'gpt-4o-mini', 'v2 default openai model');
+    TmpSettings := IncludeTrailingPathDelimiter(AppDataDir) + 'smoke_settings_v2.tmp';
+    St.AutoStart := False;
+    St.AgentMode := False;
+    St.AutoDownloadModel := False;
+    St.LlamaPort := 18099;
+    St.DeepSeekKey := 'sk-ds-test';
+    St.DeepSeekModel := 'deepseek-chat';
+    St.OpenAIKey := 'sk-oa-test';
+    St.OpenAIBase := 'https://api.openai.com/v1';
+    St.OpenAIModel := 'gpt-4o-test';
+    St.UseExternalLocal := True;
+    St.ExternalLocalURL := 'http://127.0.0.1:1234/v1';
+    St.ModelsDir := 'models-test';
+    St.Save(TmpSettings);
+    St.AutoStart := True;
+    St.AgentMode := True;
+    St.AutoDownloadModel := True;
+    St.LlamaPort := 0;
+    St.DeepSeekKey := '';
+    St.OpenAIKey := '';
+    St.UseExternalLocal := False;
+    St.ModelsDir := '';
+    St.Load(TmpSettings);
+    Chk((not St.AutoStart) and (not St.AgentMode) and (not St.AutoDownloadModel), 'v2 bool settings round trip');
+    Chk(St.LlamaPort = 18099, 'v2 llama port round trip');
+    Chk(St.DeepSeekKey = 'sk-ds-test', 'v2 deepseek key round trip');
+    Chk(St.OpenAIKey = 'sk-oa-test', 'v2 openai key round trip');
+    Chk(St.OpenAIModel = 'gpt-4o-test', 'v2 openai model round trip');
+    Chk(St.UseExternalLocal and (St.ExternalLocalURL = 'http://127.0.0.1:1234/v1'), 'v2 external local service round trip');
+    Chk(St.ModelsDir = 'models-test', 'v2 models dir round trip');
+    if FileExists(TmpSettings) then
+      DeleteFile(TmpSettings);
+  finally
+    St.Free;
+  end;
+  Sess := TChatSession.Create;
+  try
+    Msg1 := Sess.AddMessage(crUser);
+    Msg1.Text := '今天天气怎么样';
+    Ag := BuildChatRequestJSON(Sess, '', 'local/qwen3-0.6b', 8, True, True, 6);
+    Json := nil;
+    try
+      Json := GetJSON(Ag);
+    except
+      Json := nil;
+    end;
+    Chk(Json <> nil, 'agent request json valid');
+    if Json <> nil then
+    begin
+      Root := TJSONObject(Json);
+      Chk(Root.Get('z_agenthub_mcp', False) = True, 'agent request enables mcp tools');
+      Chk(Root.Get('z_agenthub_agent_loop', False) = True, 'agent request enables agent loop');
+      Chk(Root.Get('z_agenthub_max_steps', 0) = 6, 'agent request carries max steps');
+      Json.Free;
+    end;
+    Ag := BuildChatRequestJSON(Sess, '', 'local/qwen3-0.6b', 8, True, False, 6);
+    Json := nil;
+    try
+      Json := GetJSON(Ag);
+    except
+      Json := nil;
+    end;
+    Chk(Json <> nil, 'plain request json valid');
+    if Json <> nil then
+    begin
+      Root := TJSONObject(Json);
+      Chk(Root.Get('z_agenthub_mcp', True) = False, 'plain request disables mcp tools');
+      Chk(Root.Find('z_agenthub_agent_loop') = nil, 'plain request omits agent loop flag');
+      Json.Free;
+    end;
+  finally
+    Sess.Free;
+  end;
+  Cat := Catalog;
+  Chk(Length(Cat) >= 6, 'v2 catalog has models');
+  DefItem := DefaultCatalogItem;
+  Chk(DefItem.Id = 'qwen3-0.6b', 'v2 default catalog model is qwen3-0.6b');
+  Chk(CatalogIndexOfId('qwen3-vl-4b') >= 0, 'v2 catalog finds vision model');
+  Chk(CatalogIndexOfId('no-such-model') < 0, 'v2 catalog unknown id returns -1');
+  if Length(Cat) > 0 then
+  begin
+    Chk(Pos('modelscope.cn', CatalogPrimaryURL(Cat[0], False)) > 0, 'v2 catalog primary url uses modelscope');
+    Chk(Pos('hf-mirror.com', CatalogFallbackURL(Cat[0], False)) > 0, 'v2 catalog fallback url uses hf mirror');
+    Chk(Pos('Qwen3-0.6B-Q8_0.gguf', CatalogPrimaryURL(Cat[0], False)) > 0, 'v2 catalog primary url has file name');
+  end;
+  Chk(IsLocalBaseURL('http://127.0.0.1:19100'), 'v2 local base url detection');
+  Chk(not IsLocalBaseURL('https://api.deepseek.com'), 'v2 remote base url detection');
+  Chk(PortFromBaseURL('http://127.0.0.1:19100/v1', 0) = 19100, 'v2 port from base url');
+  Chk(ModelAliasFromFile('Qwen3-0.6B-Q8_0.gguf') <> '', 'v2 alias from gguf file name');
+  Paths := DetectRuntime;
+  Chk(Paths.ExeDir <> '', 'v2 runtime exe dir detected');
 
   ConOutLn(Format('SMOKE %s checks=%d failed=%d', ['RESULT:', GChecks, GFail]));
   if GFail = 0 then
@@ -636,9 +745,135 @@ begin
   Result := 0;
 end;
 
+function YesNo(B: Boolean): string;
+begin
+  if B then
+    Result := 'yes'
+  else
+    Result := 'no';
+end;
+
+function EffectiveModelsDir: string;
+var
+  St: TAppSettings;
+begin
+  St := TAppSettings.Create;
+  try
+    St.Load(SettingsFile);
+    Result := Trim(St.ModelsDir);
+  finally
+    St.Free;
+  end;
+  if Result = '' then
+    Result := DefaultModelsDir;
+end;
+
+function RunRuntimeStatus: Integer;
+var
+  Paths: TRuntimePaths;
+  Dir: string;
+  L: TLocalModelArray;
+  I: Integer;
+begin
+  Paths := DetectRuntime;
+  Dir := EffectiveModelsDir;
+  L := ScanLocalModels(Dir);
+  ConOutLn('Z-AgentChat ' + AppVersion + ' runtime status');
+  ConOutLn('  runtime dir : ' + Paths.RuntimeDir);
+  ConOutLn('  python      : ' + YesNo(Paths.HasPython));
+  ConOutLn('  z_agenthub  : ' + YesNo(Paths.HasHub));
+  ConOutLn('  llama       : ' + YesNo(Paths.HasLlama));
+  ConOutLn('  downloader  : ' + YesNo(Paths.HasDownloader));
+  ConOutLn('  models dir  : ' + Dir);
+  ConOutLn('  local models: ' + IntToStr(Length(L)));
+  for I := 0 to High(L) do
+    ConOutLn('    - ' + L[I].FileName + ' (' + IntToStr(L[I].SizeMB) + ' MB) alias=' + L[I].Alias);
+  Result := 0;
+end;
+
+function RunCatalogList: Integer;
+var
+  Cat: TCatalogArray;
+  I: Integer;
+  Flags: string;
+begin
+  Cat := Catalog;
+  ConOutLn('Z-AgentChat ' + AppVersion + ' model catalog (' + IntToStr(Length(Cat)) + ')');
+  for I := 0 to High(Cat) do
+  begin
+    Flags := '';
+    if Cat[I].IsDefault then
+      Flags := Flags + ' default';
+    if Cat[I].Vision then
+      Flags := Flags + ' vision';
+    ConOutLn('  ' + Cat[I].Id + #9 + Cat[I].Name + #9 + IntToStr(Cat[I].SizeMB) + 'MB'#9 + Flags);
+  end;
+  Result := 0;
+end;
+
+type
+  TCliProg = class
+  public
+    LastPct: Integer;
+    procedure OnProgress(const AText: string; APct: Integer);
+  end;
+
+procedure TCliProg.OnProgress(const AText: string; APct: Integer);
+begin
+  if APct <> LastPct then
+  begin
+    LastPct := APct;
+    ConOutLn('PROGRESS ' + IntToStr(APct) + ' ' + AText);
+  end;
+end;
+
+function RunDownloadModel: Integer;
+var
+  Id, Dir, Err: string;
+  Item: TCatalogItem;
+  Paths: TRuntimePaths;
+  Prog: TCliProg;
+begin
+  if not GetParamValue('--download-model', Id) then
+  begin
+    ConOutLn('ERROR: missing model id, use --download-model=<id>');
+    Exit(2);
+  end;
+  if CatalogIndexOfId(Id) < 0 then
+  begin
+    ConOutLn('ERROR: unknown model id: ' + Id);
+    Exit(2);
+  end;
+  Item := Catalog[CatalogIndexOfId(Id)];
+  Paths := DetectRuntime;
+  if not Paths.HasPython or not Paths.HasDownloader then
+  begin
+    ConOutLn('ERROR: built-in runtime downloader is missing: ' + Paths.RuntimeDir);
+    Exit(3);
+  end;
+  Dir := EffectiveModelsDir;
+  EnsureDir(Dir);
+  Prog := TCliProg.Create;
+  try
+    Err := '';
+    if DownloadCatalogFiles(Item, Paths, Dir, @Prog.OnProgress, nil, Err) then
+    begin
+      ConOutLn('DOWNLOAD OK ' + Item.FileName);
+      Result := 0;
+    end
+    else
+    begin
+      ConOutLn('DOWNLOAD FAILED ' + Err);
+      Result := 1;
+    end;
+  finally
+    Prog.Free;
+  end;
+end;
+
 function RunCli: Integer;
 var
-  OutFile, Val: string;
+  Val: string;
 begin
   if HasFlag('--version') then
   begin
@@ -647,11 +882,14 @@ begin
   end;
   if HasFlag('--help') or HasFlag('-h') then
   begin
-    ConOutLn('Z-AgentChat ' + AppVersion + ' - 基于 Z-AgentHub 中转网关的桌面对话工具');
+    ConOutLn('Z-AgentChat ' + AppVersion + ' - 基于 Z-AgentHub 智能体运行的桌面对话工具（本地模型开箱即用）');
     ConOutLn('用法:');
-    ConOutLn('  Z-AgentChat.exe                       启动图形界面');
+    ConOutLn('  Z-AgentChat.exe                       启动图形界面（自动准备运行时与本地模型）');
     ConOutLn('  Z-AgentChat.exe --ask="你好" [--image=a.png] [--model=id] [--out=answer.txt] [--stream=0]');
     ConOutLn('  Z-AgentChat.exe --list-models [--out=models.txt]');
+    ConOutLn('  Z-AgentChat.exe --models              列出内置模型目录');
+    ConOutLn('  Z-AgentChat.exe --download-model=<id> 下载目录中的模型到数据目录');
+    ConOutLn('  Z-AgentChat.exe --runtime-status      查看内置运行时与本地模型状态');
     ConOutLn('  Z-AgentChat.exe --smoke               内置自测（不访问网络）');
     ConOutLn('  Z-AgentChat.exe --demo-shot=out.png --theme=light|dark   生成演示界面截图');
     ConOutLn('  Z-AgentChat.exe --version');
@@ -661,6 +899,12 @@ begin
     Exit(RunSmoke);
   if HasFlag('--list-models') then
     Exit(RunListModels);
+  if HasFlag('--models') then
+    Exit(RunCatalogList);
+  if HasFlag('--runtime-status') then
+    Exit(RunRuntimeStatus);
+  if HasFlag('--download-model') or GetParamValue('--download-model', Val) then
+    Exit(RunDownloadModel);
   if GetParamValue('--ask', Val) then
     Exit(RunAsk);
   Result := 0;

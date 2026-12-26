@@ -4,9 +4,9 @@ unit ZAgentChat.Settings;
   Copyright (c) 2026 Lao Zhang (PassByYou888). MIT License, see LICENSE. }
 
 
-{ Settings dialog: gateway address, optional API key, default model, system
-  prompt, history window, timeout and UI theme. Standard LCL controls arranged
-  in ZAgentChat.Settings.lfm. }
+{ Settings dialog: gateway address, automation switches, DeepSeek / OpenAI
+  account keys, local model service, system prompt, history window, timeout
+  and UI theme. Standard LCL controls arranged in ZAgentChat.Settings.lfm. }
 
 {$mode objfpc}{$H+}
 {$codepage utf8}
@@ -25,9 +25,28 @@ type
     LblBaseHint: TLabel;
     LblApiKey: TLabel;
     EdApiKey: TEdit;
+    BtnTest: TButton;
     LblModel: TLabel;
     CbModel: TComboBox;
-    BtnTest: TButton;
+    LblSectionAuto: TLabel;
+    ChkAutoStart: TCheckBox;
+    ChkAutoDownload: TCheckBox;
+    ChkAgentMode: TCheckBox;
+    ChkUseExternal: TCheckBox;
+    LblExtURL: TLabel;
+    EdExtURL: TEdit;
+    LblSectionAccount: TLabel;
+    LblDSKey: TLabel;
+    EdDeepSeekKey: TEdit;
+    LblDSModel: TLabel;
+    EdDeepSeekModel: TEdit;
+    LblOAKey: TLabel;
+    EdOpenAIKey: TEdit;
+    LblOABase: TLabel;
+    EdOpenAIBase: TEdit;
+    LblOAModel: TLabel;
+    EdOpenAIModel: TEdit;
+    LblSectionBehavior: TLabel;
     LblSystem: TLabel;
     MemoSystem: TMemo;
     LblHistory: TLabel;
@@ -97,10 +116,7 @@ begin
         Break;
       end;
   if Found then
-  begin
-    // keep the raw id in Text so Save can read it back unchanged
-    CbModel.Text := ASelect;
-  end
+    CbModel.Text := ASelect
   else if ASelect = '' then
     CbModel.ItemIndex := 0
   else
@@ -122,6 +138,24 @@ end;
 procedure TSettingsForm.ApplyTheme;
 var
   P: TPalette;
+
+  procedure StyleEdit(E: TEdit);
+  begin
+    E.Color := P.Card;
+    E.Font.Color := P.Text;
+  end;
+
+  procedure StyleCombo(C: TComboBox);
+  begin
+    C.Color := P.Card;
+    C.Font.Color := P.Text;
+  end;
+
+  procedure StyleCheck(C: TCheckBox);
+  begin
+    C.Font.Color := P.Text;
+  end;
+
 begin
   P := GetThemePalette(FTheme);
   Self.Color := P.Bg;
@@ -129,25 +163,38 @@ begin
   LblBaseURL.Font.Color := P.Text;
   LblApiKey.Font.Color := P.Text;
   LblModel.Font.Color := P.Text;
+  LblSectionAuto.Font.Color := P.Text;
+  LblSectionAccount.Font.Color := P.Text;
+  LblSectionBehavior.Font.Color := P.Text;
+  LblExtURL.Font.Color := P.Text;
+  LblDSKey.Font.Color := P.Text;
+  LblDSModel.Font.Color := P.Text;
+  LblOAKey.Font.Color := P.Text;
+  LblOABase.Font.Color := P.Text;
+  LblOAModel.Font.Color := P.Text;
   LblSystem.Font.Color := P.Text;
   LblHistory.Font.Color := P.Text;
   LblTimeout.Font.Color := P.Text;
   LblTheme.Font.Color := P.Text;
   LblBaseHint.Font.Color := P.TextSub;
-  EdBaseURL.Color := P.Card;
-  EdBaseURL.Font.Color := P.Text;
-  EdApiKey.Color := P.Card;
-  EdApiKey.Font.Color := P.Text;
-  CbModel.Color := P.Card;
-  CbModel.Font.Color := P.Text;
+  StyleEdit(EdBaseURL);
+  StyleEdit(EdApiKey);
+  StyleEdit(EdExtURL);
+  StyleEdit(EdDeepSeekKey);
+  StyleEdit(EdDeepSeekModel);
+  StyleEdit(EdOpenAIKey);
+  StyleEdit(EdOpenAIBase);
+  StyleEdit(EdOpenAIModel);
+  StyleEdit(EdHistory);
+  StyleEdit(EdTimeout);
+  StyleCombo(CbModel);
+  StyleCombo(CbTheme);
   MemoSystem.Color := P.Card;
   MemoSystem.Font.Color := P.Text;
-  EdHistory.Color := P.Card;
-  EdHistory.Font.Color := P.Text;
-  EdTimeout.Color := P.Card;
-  EdTimeout.Font.Color := P.Text;
-  CbTheme.Color := P.Card;
-  CbTheme.Font.Color := P.Text;
+  StyleCheck(ChkAutoStart);
+  StyleCheck(ChkAutoDownload);
+  StyleCheck(ChkAgentMode);
+  StyleCheck(ChkUseExternal);
 end;
 
 procedure TSettingsForm.ShowStatus(const AText: string; AKind: TThemeKind; AIsError: Boolean);
@@ -169,6 +216,16 @@ begin
   EdBaseURL.Text := ASettings.BaseURL;
   EdApiKey.Text := ASettings.ApiKey;
   FillModels(ASettings.Model);
+  ChkAutoStart.Checked := ASettings.AutoStart;
+  ChkAutoDownload.Checked := ASettings.AutoDownloadModel;
+  ChkAgentMode.Checked := ASettings.AgentMode;
+  ChkUseExternal.Checked := ASettings.UseExternalLocal;
+  EdExtURL.Text := ASettings.ExternalLocalURL;
+  EdDeepSeekKey.Text := ASettings.DeepSeekKey;
+  EdDeepSeekModel.Text := ASettings.DeepSeekModel;
+  EdOpenAIKey.Text := ASettings.OpenAIKey;
+  EdOpenAIBase.Text := ASettings.OpenAIBase;
+  EdOpenAIModel.Text := ASettings.OpenAIModel;
   MemoSystem.Lines.Text := ASettings.SystemPrompt;
   EdHistory.Text := IntToStr(ASettings.HistoryLimit);
   EdTimeout.Text := IntToStr(ASettings.TimeoutSec);
@@ -187,6 +244,25 @@ begin
   ASettings.BaseURL := NormalizeBaseURL(EdBaseURL.Text);
   ASettings.ApiKey := Trim(EdApiKey.Text);
   ASettings.Model := ModelIdFromCombo(CbModel.Text);
+  ASettings.AutoStart := ChkAutoStart.Checked;
+  ASettings.AutoDownloadModel := ChkAutoDownload.Checked;
+  ASettings.AgentMode := ChkAgentMode.Checked;
+  ASettings.UseExternalLocal := ChkUseExternal.Checked;
+  if Trim(EdExtURL.Text) <> '' then
+    ASettings.ExternalLocalURL := NormalizeBaseURL(EdExtURL.Text)
+  else
+    ASettings.ExternalLocalURL := 'http://127.0.0.1:1234/v1';
+  ASettings.DeepSeekKey := Trim(EdDeepSeekKey.Text);
+  if Trim(EdDeepSeekModel.Text) <> '' then
+    ASettings.DeepSeekModel := Trim(EdDeepSeekModel.Text)
+  else
+    ASettings.DeepSeekModel := 'deepseek-chat';
+  ASettings.OpenAIKey := Trim(EdOpenAIKey.Text);
+  ASettings.OpenAIBase := Trim(EdOpenAIBase.Text);
+  if Trim(EdOpenAIModel.Text) <> '' then
+    ASettings.OpenAIModel := Trim(EdOpenAIModel.Text)
+  else
+    ASettings.OpenAIModel := 'gpt-4o-mini';
   ASettings.SystemPrompt := MemoSystem.Lines.Text;
   N := StrToIntDef(Trim(EdHistory.Text), -1);
   if (N < 0) or (N > 200) then
@@ -239,6 +315,16 @@ begin
   try
     EdBaseURL.Text := D.BaseURL;
     EdApiKey.Text := D.ApiKey;
+    ChkAutoStart.Checked := D.AutoStart;
+    ChkAutoDownload.Checked := D.AutoDownloadModel;
+    ChkAgentMode.Checked := D.AgentMode;
+    ChkUseExternal.Checked := D.UseExternalLocal;
+    EdExtURL.Text := D.ExternalLocalURL;
+    EdDeepSeekKey.Text := '';
+    EdDeepSeekModel.Text := D.DeepSeekModel;
+    EdOpenAIKey.Text := '';
+    EdOpenAIBase.Text := '';
+    EdOpenAIModel.Text := D.OpenAIModel;
     MemoSystem.Lines.Text := D.SystemPrompt;
     EdHistory.Text := IntToStr(D.HistoryLimit);
     EdTimeout.Text := IntToStr(D.TimeoutSec);
@@ -247,7 +333,7 @@ begin
       CbTheme.ItemIndex := 1
     else
       CbTheme.ItemIndex := 0;
-    LblStatus.Caption := '已恢复默认值，点击“保存并应用”生效';
+    LblStatus.Caption := '已恢复默认值（API Key 已清空），点击“保存并应用”生效';
     LblStatus.Font.Color := GetThemePalette(FTheme).TextSub;
   finally
     D.Free;
@@ -260,11 +346,20 @@ begin
 end;
 
 procedure TSettingsForm.BtnSaveClick(Sender: TObject);
+var
+  BaseURL: string;
 begin
-  if Trim(EdBaseURL.Text) = '' then
+  BaseURL := Trim(EdBaseURL.Text);
+  if BaseURL = '' then
   begin
     ShowStatus('网关地址不能为空', FTheme, True);
     EdBaseURL.SetFocus;
+    Exit;
+  end;
+  if ChkUseExternal.Checked and (Trim(EdExtURL.Text) = '') then
+  begin
+    ShowStatus('已勾选外部本地模型服务，请填写服务地址', FTheme, True);
+    EdExtURL.SetFocus;
     Exit;
   end;
   ModalResult := mrOk;

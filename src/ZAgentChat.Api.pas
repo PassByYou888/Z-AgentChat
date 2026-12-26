@@ -92,7 +92,8 @@ function ModelsEndpoint(const ABase: string): string;
 
 { Request / response helpers }
 function BuildChatRequestJSON(ASession: TChatSession; const ASystemPrompt, AModel: string;
-  AHistoryLimit: Integer; AStream: Boolean): string;
+  AHistoryLimit: Integer; AStream: Boolean; AAgentMode: Boolean = False;
+  AMaxSteps: Integer = 8): string;
 function ParseModelsJSON(const AJson: string): TModelInfoArray;
 function ExtractApiError(const AJson: string): string;
 function ParseNonStreamResponse(const AJson: string; out AText, AError: string): Boolean;
@@ -349,7 +350,8 @@ begin
 end;
 
 function BuildChatRequestJSON(ASession: TChatSession; const ASystemPrompt, AModel: string;
-  AHistoryLimit: Integer; AStream: Boolean): string;
+  AHistoryLimit: Integer; AStream: Boolean; AAgentMode: Boolean;
+  AMaxSteps: Integer): string;
 var
   SL, Msgs: TStringList;
   I, First, N: Integer;
@@ -379,6 +381,18 @@ begin
       SL.Add('  "model": ' + JsonEscapeStr(AModel) + ',');
       SL.Add('  "stream": ' + StreamText + ',');
       SL.Add('  "temperature": 0.7,');
+      if AAgentMode then
+      begin
+        if AMaxSteps < 1 then
+          AMaxSteps := 8;
+        if AMaxSteps > 32 then
+          AMaxSteps := 32;
+        SL.Add('  "z_agenthub_mcp": true,');
+        SL.Add('  "z_agenthub_agent_loop": true,');
+        SL.Add('  "z_agenthub_max_steps": ' + IntToStr(AMaxSteps) + ',');
+      end
+      else
+        SL.Add('  "z_agenthub_mcp": false,');
       SL.Add('  "messages": [');
       if Trim(ASystemPrompt) <> '' then
       begin

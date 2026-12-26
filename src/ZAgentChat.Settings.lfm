@@ -1,11 +1,11 @@
 object SettingsForm: TSettingsForm
   Left = 200
-  Top = 120
+  Top = 100
   BorderIcons = [biSystemMenu]
   BorderStyle = bsDialog
   Caption = '设置 · Z-AgentChat'
-  ClientHeight = 604
-  ClientWidth = 600
+  ClientHeight = 790
+  ClientWidth = 640
   Color = clBtnFace
   DoubleBuffered = True
   Font.Charset = DEFAULT_CHARSET
@@ -17,171 +17,316 @@ object SettingsForm: TSettingsForm
   OnCreate = FormCreate
   object LblTitle: TLabel
     Left = 28
-    Top = 20
-    Width = 260
+    Top = 14
+    Width = 300
     Height = 28
-    Caption = '连接与偏好设置'
-    Font.Height = -19
+    Caption = '连接与自动化设置'
+    Font.Height = -21
     Font.Name = 'Microsoft YaHei UI'
     Font.Style = [fsBold]
     ParentFont = False
   end
   object LblBaseURL: TLabel
     Left = 28
-    Top = 64
-    Width = 320
+    Top = 52
+    Width = 380
     Height = 18
     Caption = '网关地址（Z-AgentHub 中转网关，OpenAI 兼容）'
   end
   object EdBaseURL: TEdit
     Left = 28
-    Top = 86
-    Width = 544
+    Top = 72
+    Width = 584
     Height = 30
     TabOrder = 0
   end
   object LblBaseHint: TLabel
     Left = 28
-    Top = 120
-    Width = 544
+    Top = 106
+    Width = 584
     Height = 16
     AutoSize = False
-    Caption = '默认 http://127.0.0.1:19100，需先启动 Z-AgentHub 中转网关'
+    Caption = '默认 http://127.0.0.1:19100；安装版启动时会自动拉起内置 Z-AgentHub 运行时'
     Font.Height = -12
     Font.Style = []
     ParentFont = False
   end
   object LblApiKey: TLabel
     Left = 28
-    Top = 144
-    Width = 400
+    Top = 130
+    Width = 240
     Height = 18
-    Caption = 'API Key（可选，转发给网关的 Bearer 令牌）'
+    Caption = '网关 API Key（可选）'
   end
   object EdApiKey: TEdit
     Left = 28
-    Top = 166
-    Width = 544
+    Top = 150
+    Width = 280
     Height = 30
     PasswordChar = '*'
     TabOrder = 1
   end
-  object LblModel: TLabel
-    Left = 28
-    Top = 208
-    Width = 300
-    Height = 18
-    Caption = '默认模型（留空则自动选择）'
-  end
-  object CbModel: TComboBox
-    Left = 28
-    Top = 230
-    Width = 392
-    Height = 30
-    TabOrder = 2
-  end
   object BtnTest: TButton
-    Left = 432
-    Top = 230
-    Width = 140
+    Left = 316
+    Top = 150
+    Width = 110
     Height = 30
     Caption = '测试连接'
-    TabOrder = 3
+    TabOrder = 2
     OnClick = BtnTestClick
+  end
+  object LblModel: TLabel
+    Left = 434
+    Top = 130
+    Width = 100
+    Height = 18
+    Caption = '默认模型'
+  end
+  object CbModel: TComboBox
+    Left = 434
+    Top = 150
+    Width = 178
+    Height = 28
+    TabOrder = 3
+  end
+  object LblSectionAuto: TLabel
+    Left = 28
+    Top = 198
+    Width = 200
+    Height = 20
+    Caption = '自动化与智能体'
+    Font.Style = [fsBold]
+    ParentFont = False
+  end
+  object ChkAutoStart: TCheckBox
+    Left = 28
+    Top = 224
+    Width = 284
+    Height = 22
+    Caption = '启动时自动启动运行时与本地模型'
+    TabOrder = 4
+  end
+  object ChkAutoDownload: TCheckBox
+    Left = 28
+    Top = 250
+    Width = 284
+    Height = 22
+    Caption = '首次启动自动下载默认轻量模型'
+    TabOrder = 5
+  end
+  object ChkAgentMode: TCheckBox
+    Left = 320
+    Top = 224
+    Width = 292
+    Height = 22
+    Caption = '启用智能体模式（Z-AgentHub 工具调用）'
+    TabOrder = 6
+  end
+  object ChkUseExternal: TCheckBox
+    Left = 320
+    Top = 250
+    Width = 292
+    Height = 22
+    Caption = '使用已有本地模型服务（如 LM Studio）'
+    TabOrder = 7
+  end
+  object LblExtURL: TLabel
+    Left = 28
+    Top = 280
+    Width = 300
+    Height = 18
+    Caption = '外部本地模型服务地址（开启上一项时生效）'
+  end
+  object EdExtURL: TEdit
+    Left = 28
+    Top = 300
+    Width = 584
+    Height = 30
+    TabOrder = 8
+  end
+  object LblSectionAccount: TLabel
+    Left = 28
+    Top = 342
+    Width = 420
+    Height = 20
+    Caption = '模型账号（API Key 仅保存在本机 data/settings.ini）'
+    Font.Style = [fsBold]
+    ParentFont = False
+  end
+  object LblDSKey: TLabel
+    Left = 28
+    Top = 364
+    Width = 200
+    Height = 18
+    Caption = 'DeepSeek 账号 API Key'
+  end
+  object EdDeepSeekKey: TEdit
+    Left = 28
+    Top = 384
+    Width = 280
+    Height = 30
+    PasswordChar = '*'
+    TabOrder = 9
+  end
+  object LblDSModel: TLabel
+    Left = 320
+    Top = 364
+    Width = 160
+    Height = 18
+    Caption = 'DeepSeek 模型'
+  end
+  object EdDeepSeekModel: TEdit
+    Left = 320
+    Top = 384
+    Width = 292
+    Height = 30
+    TabOrder = 10
+  end
+  object LblOAKey: TLabel
+    Left = 28
+    Top = 422
+    Width = 200
+    Height = 18
+    Caption = 'OpenAI 账号 API Key'
+  end
+  object EdOpenAIKey: TEdit
+    Left = 28
+    Top = 442
+    Width = 280
+    Height = 30
+    PasswordChar = '*'
+    TabOrder = 11
+  end
+  object LblOABase: TLabel
+    Left = 320
+    Top = 422
+    Width = 260
+    Height = 18
+    Caption = 'OpenAI 接口地址（留空=官方地址）'
+  end
+  object EdOpenAIBase: TEdit
+    Left = 320
+    Top = 442
+    Width = 292
+    Height = 30
+    TabOrder = 12
+  end
+  object LblOAModel: TLabel
+    Left = 28
+    Top = 480
+    Width = 160
+    Height = 18
+    Caption = 'OpenAI 模型'
+  end
+  object EdOpenAIModel: TEdit
+    Left = 28
+    Top = 500
+    Width = 280
+    Height = 30
+    TabOrder = 13
+  end
+  object LblSectionBehavior: TLabel
+    Left = 28
+    Top = 540
+    Width = 160
+    Height = 20
+    Caption = '行为与偏好'
+    Font.Style = [fsBold]
+    ParentFont = False
+  end
+  object LblHistory: TLabel
+    Left = 28
+    Top = 562
+    Width = 140
+    Height = 18
+    Caption = '历史消息条数'
+  end
+  object EdHistory: TEdit
+    Left = 28
+    Top = 582
+    Width = 160
+    Height = 30
+    TabOrder = 14
+  end
+  object LblTimeout: TLabel
+    Left = 208
+    Top = 562
+    Width = 140
+    Height = 18
+    Caption = '请求超时（秒）'
+  end
+  object EdTimeout: TEdit
+    Left = 208
+    Top = 582
+    Width = 140
+    Height = 30
+    TabOrder = 15
+  end
+  object LblTheme: TLabel
+    Left = 368
+    Top = 562
+    Width = 100
+    Height = 18
+    Caption = '界面主题'
+  end
+  object CbTheme: TComboBox
+    Left = 368
+    Top = 582
+    Width = 244
+    Height = 28
+    TabOrder = 16
   end
   object LblSystem: TLabel
     Left = 28
-    Top = 272
-    Width = 300
+    Top = 620
+    Width = 120
     Height = 18
     Caption = '系统提示词'
   end
   object MemoSystem: TMemo
     Left = 28
-    Top = 294
-    Width = 544
-    Height = 92
-    ScrollBars = ssVertical
-    TabOrder = 4
-  end
-  object LblHistory: TLabel
-    Left = 28
-    Top = 402
-    Width = 150
-    Height = 18
-    Caption = '携带历史条数'
-  end
-  object EdHistory: TEdit
-    Left = 28
-    Top = 424
-    Width = 150
-    Height = 30
-    NumbersOnly = True
-    TabOrder = 5
-  end
-  object LblTimeout: TLabel
-    Left = 210
-    Top = 402
-    Width = 150
-    Height = 18
-    Caption = '请求超时（秒）'
-  end
-  object EdTimeout: TEdit
-    Left = 210
-    Top = 424
-    Width = 150
-    Height = 30
-    NumbersOnly = True
-    TabOrder = 6
-  end
-  object LblTheme: TLabel
-    Left = 392
-    Top = 402
-    Width = 150
-    Height = 18
-    Caption = '界面主题'
-  end
-  object CbTheme: TComboBox
-    Left = 392
-    Top = 424
-    Width = 180
-    Height = 30
-    Style = csDropDownList
-    TabOrder = 7
+    Top = 640
+    Width = 584
+    Height = 54
+    ScrollBars = ssNone
+    TabOrder = 17
+    WordWrap = False
   end
   object LblStatus: TLabel
     Left = 28
-    Top = 470
-    Width = 544
-    Height = 18
+    Top = 702
+    Width = 584
+    Height = 20
     AutoSize = False
     Caption = ''
   end
   object BtnReset: TButton
     Left = 28
-    Top = 530
-    Width = 124
+    Top = 736
+    Width = 126
     Height = 36
     Caption = '恢复默认'
-    TabOrder = 8
+    TabOrder = 18
     OnClick = BtnResetClick
   end
   object BtnCancel: TButton
-    Left = 348
-    Top = 530
+    Left = 404
+    Top = 736
     Width = 100
     Height = 36
+    Cancel = True
     Caption = '取消'
-    TabOrder = 9
+    TabOrder = 19
     OnClick = BtnCancelClick
   end
   object BtnSave: TButton
-    Left = 458
-    Top = 530
-    Width = 114
+    Left = 512
+    Top = 736
+    Width = 100
     Height = 36
     Caption = '保存并应用'
-    TabOrder = 10
+    Default = True
+    TabOrder = 20
     OnClick = BtnSaveClick
   end
 end

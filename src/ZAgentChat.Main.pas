@@ -19,14 +19,15 @@ uses
   Classes, SysUtils, Math, Forms, Controls, Graphics, Dialogs, ExtCtrls,
   StdCtrls, Clipbrd, LCLType,
   ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.Api, ZAgentChat.Theme,
-  ZAgentChat.Markdown, ZAgentChat.Settings;
+  ZAgentChat.Markdown, ZAgentChat.Settings, ZAgentChat.Models,
+  ZAgentChat.Runtime, ZAgentChat.ModelCenter;
 
 type
   TConnState = (csUnknown, csOnline, csOffline);
 
   THitKind = (hkNone, hkNewChat, hkSession, hkSessionDelete, hkTheme, hkSettings,
     hkModelChip, hkModelItem, hkSend, hkStop, hkAttach, hkRemoveAttach,
-    hkSuggestion, hkScrollTrack, hkCopyAnswer);
+    hkSuggestion, hkScrollTrack, hkCopyAnswer, hkModelCenter, hkAgentChip);
 
   THitTarget = record
     Kind: THitKind;
@@ -140,6 +141,17 @@ type
     FDemoMode: Boolean;
     FShotDone: Boolean;
     FNeedInitialRefresh: Boolean;
+    { automation / runtime state }
+    FBootThread: TBootstrapThread;
+    FBootRunning: Boolean;
+    FBootFailed: Boolean;
+    FBootStage: TStartupStage;
+    FBootText: string;
+    FBootPct: Integer;
+    FModelCenterRect: TRect;
+    FAgentChipRect: TRect;
+    FLocalCount: Integer;
+    FLocalAlias: string;
 
     { hit table }
     procedure ClearHits;
@@ -182,6 +194,11 @@ type
     procedure DoToggleTheme;
     procedure ApplyThemeToControls;
     procedure DoOpenSettings;
+    procedure DoOpenModelCenter;
+    procedure StartBootstrap;
+    procedure HandleBootstrapNotify(AStage: TStartupStage; const AText: string; APct: Integer);
+    procedure StopManagedRuntime;
+    procedure RefreshLocalCount;
     procedure DoSelectModel(AIndex: Integer);
     procedure DoAttachImages;
     procedure DoPasteClipboardImage;
@@ -373,6 +390,20 @@ begin
     FCurrent := nil;
 
   FModel := Trim(FSettings.Model);
+  FBootRunning := False;
+  FBootFailed := False;
+  FBootPct := -1;
+  FBootText := '';
+  FLocalCount := 0;
+  FLocalAlias := '';
+  if FDemoMode then
+  begin
+    FConnState := csOnline;
+    FModelsLoaded := False;
+    FModel := 'local/qwen3-vl-4b-instruct';
+    FLocalCount := 1;
+    FLocalAlias := 'qwen3-vl-4b';
+  end;
 
   MemoInput.Font.Name := UiFontName;
   MemoInput.Font.Height := FontPx(10.5);
@@ -397,6 +428,12 @@ begin
   TimerAnim.Enabled := False;
   TimerToast.Enabled := False;
   TimerConnect.Enabled := False;
+  if FBootThread <> nil then
+  begin
+    FBootThread.Terminate;
+    FBootThread.WaitFor;
+    FreeAndNil(FBootThread);
+  end;
   ClearAttachments;
   FAttachments.Free;
   if FSessions <> nil then
@@ -434,6 +471,17 @@ begin
       Sleep(5);
     end;
   end;
+  if FBootThread <> nil then
+  begin
+    FBootThread.Terminate;
+    T0 := GetTickCount64;
+    while FBootRunning and (FBootThread <> nil) and (GetTickCount64 - T0 < 2500) do
+    begin
+      CheckSynchronize(20);
+      Sleep(10);
+    end;
+  end;
+  StopManagedRuntime;
   CanClose := True;
 end;
 
@@ -465,9 +513,15 @@ begin
   if FNeedInitialRefresh then
   begin
     FNeedInitialRefresh := False;
-    RefreshModels(False);
-    Invalidate;
-    Exit;
+    if not FDemoMode then
+    begin
+      if FSettings.AutoStart then
+        StartBootstrap
+      else
+        RefreshModels(False);
+      Invalidate;
+      Exit;
+    end;
   end;
   if (FShotPath <> '') and not FShotDone then
   begin
@@ -552,7 +606,7 @@ end;
 
 procedure TAgentChatForm.TimerConnectTimer(Sender: TObject);
 begin
-  if FStreaming or not FShowEntered then
+  if FStreaming or (not FShowEntered) or FDemoMode or FBootRunning then
     Exit;
   RefreshModels(False);
 end;
@@ -1587,6 +1641,16 @@ begin
     hkSessionDelete: DoDeleteSession(H.Index);
     hkTheme: DoToggleTheme;
     hkSettings: DoOpenSettings;
+    hkModelCenter: DoOpenModelCenter;
+    hkAgentChip:
+      begin
+        FSettings.AgentMode := not FSettings.AgentMode;
+        FSettings.Save(SettingsFile);
+        if FSettings.AgentMode then
+          ShowToast('已开启智能体模式：Z-AgentHub 自动调用搜索、计算等工具')
+        else
+          ShowToast('已关闭智能体模式：纯对话，不调用工具');
+      end;
     hkModelChip:
       begin
         FModelMenuOpen := not FModelMenuOpen;
@@ -1715,7 +1779,7 @@ begin
 
   // session list
   VisTop := 162;
-  VisBottom := H - 122;
+  VisBottom := H - 170;
   ItemH := 62;
   MaxScroll := FSessions.Count * ItemH - (VisBottom - VisTop);
   if MaxScroll < 0 then
@@ -1769,19 +1833,67 @@ begin
     DrawTextAt(Canvas, 34, VisTop + 18, '还没有会话，点上方“新建对话”开始', P.TextFaint, 9);
   end;
 
-  // connection state
-  case FConnState of
-    csOnline: begin StateTxt := '已连接 Z-AgentHub 网关'; DotC := P.Ok; end;
-    csOffline: begin StateTxt := '未连接网关'; DotC := P.Err; end;
+  // runtime / connection state
+  if FBootRunning and (not FDemoMode) then
+  begin
+    StateTxt := FBootText;
+    if Length(StateTxt) > 21 then
+      StateTxt := Copy(StateTxt, 1, 20) + '…';
+    DotC := P.Warn;
+  end
   else
-    begin StateTxt := '正在检测网关…'; DotC := P.Warn; end;
+  begin
+    case FConnState of
+      csOnline: begin StateTxt := '已连接 Z-AgentHub 网关'; DotC := P.Ok; end;
+      csOffline: begin StateTxt := '未连接网关'; DotC := P.Err; end;
+    else
+      begin StateTxt := '正在检测网关…'; DotC := P.Warn; end;
+    end;
   end;
-  FillCircle(Canvas, 22, H - 108, 8, DotC);
-  DrawTextAt(Canvas, 38, H - 112, StateTxt, P.Text, 9.5);
-  Sub := GatewayHost(FSettings.BaseURL);
-  if Length(Sub) > 30 then
-    Sub := Copy(Sub, 1, 28) + '…';
-  DrawTextAt(Canvas, 22, H - 88, Sub, P.TextFaint, 8.5);
+  FillCircle(Canvas, 22, H - 152, 8, DotC);
+  DrawTextAt(Canvas, 38, H - 156, StateTxt, P.Text, 9.5);
+  if FBootRunning and (not FDemoMode) then
+  begin
+    if FBootPct >= 0 then
+      Sub := '自动准备运行环境 · ' + IntToStr(FBootPct) + '%'
+    else
+      Sub := '正在自动准备运行环境…';
+    DrawTextAt(Canvas, 22, H - 134, Sub, P.TextFaint, 8.5);
+    // slim progress bar
+    FillRoundRect(Canvas, 22, H - 114, SIDEBAR_W - 44, 4, 2, MixColor(P.Sidebar, P.Text, 0.10));
+    if FBootPct > 0 then
+      FillRoundRect(Canvas, 22, H - 114, Max(4, (SIDEBAR_W - 44) * FBootPct div 100), 4, 2, P.Accent);
+  end
+  else
+  begin
+    Sub := GatewayHost(FSettings.BaseURL);
+    if FSettings.AgentMode then
+      Sub := Sub + ' · 智能体';
+    if Length(Sub) > 30 then
+      Sub := Copy(Sub, 1, 28) + '…';
+    DrawTextAt(Canvas, 22, H - 134, Sub, P.TextFaint, 8.5);
+  end;
+
+  // model center button
+  FModelCenterRect := Rct(16, H - 104, SIDEBAR_W - 16, H - 62);
+  if IsHover(hkModelCenter, -1) then
+    FillRoundRect(Canvas, FModelCenterRect.Left, FModelCenterRect.Top,
+      FModelCenterRect.Right - FModelCenterRect.Left, 42, 10, P.AccentSoft)
+  else
+    FillRoundRect(Canvas, FModelCenterRect.Left, FModelCenterRect.Top,
+      FModelCenterRect.Right - FModelCenterRect.Left, 42, 10, P.Card);
+  StrokeRoundRect(Canvas, FModelCenterRect.Left, FModelCenterRect.Top,
+    FModelCenterRect.Right - FModelCenterRect.Left, 42, 10,
+    PickColor(IsHover(hkModelCenter, -1), P.Accent, P.CardBorder));
+  FillCircle(Canvas, FModelCenterRect.Left + 16, FModelCenterRect.Top + 17, 8, P.Accent);
+  DrawTextAt(Canvas, FModelCenterRect.Left + 32, FModelCenterRect.Top + 11, '模型中心', P.Text, 9.5, True);
+  if FLocalCount > 0 then
+    Sub := IntToStr(FLocalCount) + ' 个本地模型'
+  else
+    Sub := '下载本地模型';
+  DrawTextAt(Canvas, FModelCenterRect.Right - 12 - TextWidthOf(Canvas, Sub, 8.5, False),
+    FModelCenterRect.Top + 14, Sub, P.Accent, 8.5);
+  AddHit(hkModelCenter, FModelCenterRect, -1);
 
   // bottom buttons: theme + settings
   BtnW := (SIDEBAR_W - 32 - 8) div 2;
@@ -1842,6 +1954,8 @@ begin
     Sub := ModelTxt + ' · ' + GatewayHost(FSettings.BaseURL);
     if Vis then
       Sub := Sub + ' · 支持识图';
+    if FSettings.AgentMode then
+      Sub := Sub + ' · 智能体模式';
   end;
 
   // right side buttons
@@ -1871,10 +1985,23 @@ begin
   DrawTextAt(Canvas, FModelChipRect.Right - 24, FModelChipRect.Top + 12, '▼', P.TextSub, 7, False);
   AddHit(hkModelChip, FModelChipRect, -1);
 
+  // agent mode toggle chip
+  FAgentChipRect := Rct(FModelChipRect.Left - 10 - 88, 14, FModelChipRect.Left - 10, 50);
+  FillRoundRect(Canvas, FAgentChipRect.Left, FAgentChipRect.Top, 88, 36, 12,
+    PickColor(FSettings.AgentMode, P.AccentSoft,
+      PickColor(IsHover(hkAgentChip, -1), P.CardHover, P.Card)));
+  StrokeRoundRect(Canvas, FAgentChipRect.Left, FAgentChipRect.Top, 88, 36, 12,
+    PickColor(FSettings.AgentMode, P.Accent, P.CardBorder));
+  FillCircle(Canvas, FAgentChipRect.Left + 13, FAgentChipRect.Top + 14, 8,
+    PickColor(FSettings.AgentMode, P.Accent, P.TextFaint));
+  DrawTextAt(Canvas, FAgentChipRect.Left + 26, FAgentChipRect.Top + 9, '智能体',
+    PickColor(FSettings.AgentMode, P.Accent, P.TextSub), 9.5, FSettings.AgentMode);
+  AddHit(hkAgentChip, FAgentChipRect, -1);
+
   // title + subtitle
-  MaxTitleW := FModelChipRect.Left - 16 - (SIDEBAR_W + 24);
-  if MaxTitleW < 120 then
-    MaxTitleW := 120;
+  MaxTitleW := FAgentChipRect.Left - 16 - (SIDEBAR_W + 24);
+  if MaxTitleW < 140 then
+    MaxTitleW := 140;
   DrawTextAt(Canvas, SIDEBAR_W + 24, 10, EllipsizeToWidth(Canvas, Title, MaxTitleW, 12, True), P.Text, 12, True);
   DrawTextAt(Canvas, SIDEBAR_W + 24, 36, EllipsizeToWidth(Canvas, Sub, MaxTitleW, 8.5, False), P.TextSub, 8.5);
 end;
@@ -1953,7 +2080,7 @@ end;
 
 procedure TAgentChatForm.DrawEmptyState(CX, CY: Integer);
 const
-  ChipLabels: array[0..2] of string = ('解释一段代码', '上传图片并识别', '写一段正则表达式');
+  ChipLabels: array[0..3] of string = ('解释一段代码', '上传图片并识别', '写一段正则表达式', '打开模型中心');
 var
   P: TPalette;
   I, W, TW, TotalW, X, Y: Integer;
@@ -1962,21 +2089,42 @@ var
 begin
   P := FPal;
   // logo
-  FillRoundRect(Canvas, CX - 36, CY - 96, 72, 72, 20, P.Accent);
-  DrawTextAt(Canvas, CX - TextWidthOf(Canvas, 'Z', 28, True) div 2, CY - 90, 'Z', P.AccentText, 28, True);
+  FillRoundRect(Canvas, CX - 36, CY - 110, 72, 72, 20, P.Accent);
+  DrawTextAt(Canvas, CX - TextWidthOf(Canvas, 'Z', 28, True) div 2, CY - 104, 'Z', P.AccentText, 28, True);
+
+  // first-run automatic bootstrap view
+  if FBootRunning and (not FDemoMode) then
+  begin
+    Txt := '正在准备你的对话环境…';
+    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 17, True) div 2, CY - 8, Txt, P.Text, 17, True);
+    Txt := FBootText;
+    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 10, False) div 2, CY + 32, Txt, P.TextSub, 10);
+    if FBootPct >= 0 then
+    begin
+      FillRoundRect(Canvas, CX - 160, CY + 66, 320, 8, 4, MixColor(P.Bg, P.Text, 0.10));
+      if FBootPct > 0 then
+        FillRoundRect(Canvas, CX - 160, CY + 66, Max(8, 320 * FBootPct div 100), 8, 4, P.Accent);
+      Txt := IntToStr(FBootPct) + '%';
+      DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 9, True) div 2, CY + 82, Txt, P.TextSub, 9, True);
+    end;
+    Txt := '自动启动 Z-AgentHub 智能体运行时并准备本地模型，无需配置，稍候即可直接对话';
+    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 9, False) div 2, CY + 114, Txt, P.TextFaint, 9);
+    Exit;
+  end;
+
   Txt := '有什么可以帮你？';
   DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 17, True) div 2, CY, Txt, P.Text, 17, True);
-  Txt := '基于 Z-AgentHub 中转网关 · 文字对话与图片理解';
+  Txt := '基于 Z-AgentHub 智能体框架 · 本地模型开箱即用 · 支持 DeepSeek / OpenAI 账号';
   DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 10, False) div 2, CY + 38, Txt, P.TextSub, 10);
 
   // suggestion chips
   TotalW := 0;
-  for I := 0 to 2 do
+  for I := 0 to 3 do
     TotalW := TotalW + TextWidthOf(Canvas, ChipLabels[I], 10, False) + 40;
-  TotalW := TotalW + 2 * 12;
+  TotalW := TotalW + 3 * 12;
   X := CX - TotalW div 2;
   Y := CY + 82;
-  for I := 0 to 2 do
+  for I := 0 to 3 do
   begin
     TW := TextWidthOf(Canvas, ChipLabels[I], 10, False) + 40;
     R := Rct(X, Y, X + TW, Y + 40);
@@ -1995,14 +2143,19 @@ begin
     X := X + TW + 12;
   end;
 
-  if FConnState = csOffline then
+  if FBootFailed and (not FDemoMode) then
   begin
-    Txt := '未检测到 Z-AgentHub 中转网关：请先启动网关，或在左下角“设置”中修改地址';
+    Txt := '自动准备未完成：' + Copy(FBootText, 1, 40);
     DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 9, False) div 2, Y + 62, Txt, P.Err, 9);
+  end
+  else if FConnState = csOffline then
+  begin
+    Txt := '未检测到网关：启动时会自动拉起内置 Z-AgentHub 运行时，也可在“设置”中检查地址';
+    DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 9, False) div 2, Y + 62, Txt, P.TextFaint, 9);
   end
   else
   begin
-    Txt := 'Enter 发送，Shift+Enter 换行；支持 Ctrl+V 粘贴截图';
+    Txt := 'Enter 发送，Shift+Enter 换行；支持 Ctrl+V 粘贴截图，智能体模式会自动调用工具';
     DrawTextAt(Canvas, CX - TextWidthOf(Canvas, Txt, 9, False) div 2, Y + 62, Txt, P.TextFaint, 9);
   end;
 end;
@@ -2521,6 +2674,7 @@ begin
         UpdateComposerLayout;
         Invalidate;
       end;
+    3: DoOpenModelCenter;
   end;
 end;
 
@@ -2592,10 +2746,142 @@ begin
   Invalidate;
 end;
 
+procedure TAgentChatForm.RefreshLocalCount;
+var
+  L: TLocalModelArray;
+  Dir: string;
+begin
+  Dir := Trim(FSettings.ModelsDir);
+  if Dir = '' then
+    Dir := DefaultModelsDir;
+  L := ScanLocalModels(Dir);
+  FLocalCount := Length(L);
+  if Trim(FSettings.LocalModelFile) <> '' then
+    FLocalAlias := ModelAliasFromFile(FSettings.LocalModelFile)
+  else if Length(L) > 0 then
+    FLocalAlias := L[0].Alias
+  else
+    FLocalAlias := '';
+end;
+
+procedure TAgentChatForm.StopManagedRuntime;
+begin
+  KillFromPidFile('relay');
+  KillFromPidFile('llama');
+  FBootRunning := False;
+end;
+
+procedure TAgentChatForm.HandleBootstrapNotify(AStage: TStartupStage; const AText: string; APct: Integer);
+begin
+  FBootStage := AStage;
+  FBootText := AText;
+  FBootPct := APct;
+  case AStage of
+    ssReady:
+      begin
+        FBootRunning := False;
+        FBootFailed := False;
+        FBootPct := 100;
+        RefreshLocalCount;
+        RefreshModels(False);
+        FNeedChatLayout := True;
+      end;
+    ssError:
+      begin
+        FBootRunning := False;
+        FBootFailed := True;
+        FConnState := csOffline;
+        ShowToast('自动准备未完成：' + Copy(AText, 1, 44));
+      end;
+  end;
+  Invalidate;
+end;
+
+procedure TAgentChatForm.StartBootstrap;
+var
+  Cfg: TBootstrapConfig;
+  Paths: TRuntimePaths;
+begin
+  if FDemoMode or FBootRunning then
+    Exit;
+  if FBootThread <> nil then
+    FreeAndNil(FBootThread);
+  Cfg := Default(TBootstrapConfig);
+  Cfg.BaseURL := FSettings.BaseURL;
+  Cfg.DeepSeekKey := FSettings.DeepSeekKey;
+  Cfg.DeepSeekModel := FSettings.DeepSeekModel;
+  Cfg.OpenAIKey := FSettings.OpenAIKey;
+  Cfg.OpenAIBase := FSettings.OpenAIBase;
+  Cfg.OpenAIModel := FSettings.OpenAIModel;
+  Cfg.ModelsDir := Trim(FSettings.ModelsDir);
+  if Cfg.ModelsDir = '' then
+    Cfg.ModelsDir := DefaultModelsDir;
+  Cfg.SelectedModelFile := FSettings.LocalModelFile;
+  Cfg.ExternalLocalURL := FSettings.ExternalLocalURL;
+  Cfg.AutoStart := FSettings.AutoStart;
+  Cfg.AutoDownloadModel := FSettings.AutoDownloadModel;
+  Cfg.UseExternalLocal := FSettings.UseExternalLocal;
+  Cfg.LlamaPort := FSettings.LlamaPort;
+  Cfg.LlamaCtx := FSettings.LlamaContext;
+  Paths := DetectRuntime;
+  FBootRunning := True;
+  FBootFailed := False;
+  FBootStage := ssGateway;
+  FBootText := '正在检测 Z-AgentHub 运行环境…';
+  FBootPct := -1;
+  FBootThread := TBootstrapThread.Create(Cfg, Paths, @HandleBootstrapNotify);
+  Invalidate;
+end;
+
+procedure TAgentChatForm.DoOpenModelCenter;
+var
+  Dlg: TModelCenterForm;
+  ManagedRelay: Boolean;
+begin
+  if FStreaming then
+  begin
+    ShowToast('正在生成回答，请先停止或等待完成');
+    Exit;
+  end;
+  if FBootRunning then
+  begin
+    ShowToast('正在自动准备运行环境，请稍候…');
+    Exit;
+  end;
+  Dlg := TModelCenterForm.Create(nil);
+  try
+    Dlg.Init(FSettings, FTheme);
+    Dlg.ShowModal;
+    RefreshLocalCount;
+    if Dlg.Changed then
+    begin
+      FSettings.Save(SettingsFile);
+      if Trim(FSettings.Model) <> '' then
+        FModel := Trim(FSettings.Model);
+      ManagedRelay := ReadPidFile('relay') <> 0;
+      if ManagedRelay and FSettings.AutoStart and IsLocalBaseURL(FSettings.BaseURL) then
+      begin
+        KillFromPidFile('relay');
+        Sleep(300);
+        StartBootstrap;
+      end
+      else
+        RefreshModels(True);
+      ShowToast('模型设置已更新');
+    end
+    else
+      Invalidate;
+  finally
+    Dlg.Free;
+  end;
+end;
+
 procedure TAgentChatForm.DoOpenSettings;
 var
   Dlg: TSettingsForm;
   OldTheme: TThemeKind;
+  OldRuntime, NewRuntime: string;
+  RuntimeChanged, ModelChanged: Boolean;
 begin
   if FStreaming then
   begin
@@ -2603,6 +2889,12 @@ begin
     Exit;
   end;
   OldTheme := FTheme;
+  OldRuntime := FSettings.BaseURL + '|' + FSettings.ApiKey + '|' +
+    FSettings.DeepSeekKey + '|' + FSettings.DeepSeekModel + '|' +
+    FSettings.OpenAIKey + '|' + FSettings.OpenAIBase + '|' + FSettings.OpenAIModel + '|' +
+    FSettings.ExternalLocalURL + '|' + IntToStr(FSettings.LlamaPort) + '|' +
+    IntToStr(Ord(FSettings.AutoStart)) + IntToStr(Ord(FSettings.AutoDownloadModel)) +
+    IntToStr(Ord(FSettings.UseExternalLocal)) + '|' + FSettings.ModelsDir;
   Dlg := TSettingsForm.Create(nil);
   try
     Dlg.LoadFromSettings(FSettings, FModels, FTheme);
@@ -2616,7 +2908,33 @@ begin
         FTheme := tkLight;
       if FTheme <> OldTheme then
         ApplyThemeToControls;
-      RefreshModels(True);
+      NewRuntime := FSettings.BaseURL + '|' + FSettings.ApiKey + '|' +
+        FSettings.DeepSeekKey + '|' + FSettings.DeepSeekModel + '|' +
+        FSettings.OpenAIKey + '|' + FSettings.OpenAIBase + '|' + FSettings.OpenAIModel + '|' +
+        FSettings.ExternalLocalURL + '|' + IntToStr(FSettings.LlamaPort) + '|' +
+        IntToStr(Ord(FSettings.AutoStart)) + IntToStr(Ord(FSettings.AutoDownloadModel)) +
+        IntToStr(Ord(FSettings.UseExternalLocal)) + '|' + FSettings.ModelsDir;
+      RuntimeChanged := NewRuntime <> OldRuntime;
+      ModelChanged := Trim(FSettings.Model) <> '';
+      if ModelChanged then
+        FModel := Trim(FSettings.Model);
+      RefreshLocalCount;
+      if RuntimeChanged and (not FDemoMode) then
+      begin
+        if ReadPidFile('relay') <> 0 then
+          KillFromPidFile('relay');
+        if FSettings.UseExternalLocal or (not FSettings.AutoStart) then
+          KillFromPidFile('llama');
+        if FSettings.AutoStart and IsLocalBaseURL(FSettings.BaseURL) then
+        begin
+          Sleep(300);
+          StartBootstrap;
+        end
+        else
+          RefreshModels(True);
+      end
+      else
+        RefreshModels(True);
       ShowToast('设置已保存');
     end;
   finally
@@ -2654,7 +2972,14 @@ begin
     Exit(FModel);
   if (FModel <> '') and (ModelIndexById(FModel) >= 0) then
     Exit(FModel);
-  // prefer a vision capable model so image questions work out of the box
+  // prefer built-in local models so the app works out of the box without cloud keys
+  for I := 0 to High(FModels) do
+    if (Pos('local/', FModels[I].Id) = 1) and FModels[I].Vision then
+      Exit(FModels[I].Id);
+  for I := 0 to High(FModels) do
+    if Pos('local/', FModels[I].Id) = 1 then
+      Exit(FModels[I].Id);
+  // otherwise a vision capable model so image questions work out of the box
   for I := 0 to High(FModels) do
     if FModels[I].Vision then
       Exit(FModels[I].Id);
@@ -2717,12 +3042,23 @@ var
 begin
   if FStreaming then
     Exit;
+  if FBootRunning then
+  begin
+    ShowToast('正在自动准备运行环境，请稍候再发送');
+    Exit;
+  end;
   Prompt := Trim(MemoInput.Text);
   if (Prompt = '') and (FAttachments.Count = 0) then
     Exit;
   if FConnState = csOffline then
   begin
-    ShowToast('网关未连接，请先启动 Z-AgentHub 中转网关或在设置中修改地址');
+    if (not FDemoMode) and FSettings.AutoStart and IsLocalBaseURL(FSettings.BaseURL) and (not FBootFailed) then
+    begin
+      ShowToast('正在自动启动 Z-AgentHub 运行时，请稍候再发送');
+      StartBootstrap;
+    end
+    else
+      ShowToast('网关未连接，请在“设置”中检查网关地址或开启自动启动');
     Exit;
   end;
   if FModel = '' then
@@ -2769,7 +3105,8 @@ begin
   FAnimTick := 0;
   TimerAnim.Enabled := True;
 
-  Body := BuildChatRequestJSON(FCurrent, FSettings.SystemPrompt, FModel, FSettings.HistoryLimit, True);
+  Body := BuildChatRequestJSON(FCurrent, FSettings.SystemPrompt, FModel, FSettings.HistoryLimit,
+    True, FSettings.AgentMode, 8);
   FRequest := TChatRequest.Create(ChatEndpoint(FSettings.BaseURL), FSettings.ApiKey, Body,
     FSettings.TimeoutSec, @HandleRequestDelta, @HandleRequestDone);
   FRequest.Start;
@@ -2971,7 +3308,7 @@ begin
     '  ]}]' + #10 +
     '}' + #10 +
     '```' + #10 +
-    '后端保持不动，Z-AgentChat 只是 Z-AgentHub 中转网关的一个轻量客户端。';
+    'v2.0 起内置 Z-AgentHub 智能体运行时与本地模型运行时：点开即自动准备环境，智能体模式可调用工具，也支持接入 DeepSeek / OpenAI 账号。';
 
   FSessions.Insert(0, Demo);
   FCurrent := Demo;

@@ -27,6 +27,21 @@ type
     SystemPrompt: string;
     HistoryLimit: Integer;    // how many previous messages are sent as context
     TimeoutSec: Integer;      // HTTP connect/read timeout for streaming
+    { --- automation / runtime (Z-AgentChat 2.0) --- }
+    AutoStart: Boolean;          // auto start bundled runtime + local model
+    AgentMode: Boolean;          // send z_agenthub_mcp so relay runs the agent loop
+    AutoDownloadModel: Boolean;  // download the default lightweight model when missing
+    LocalModelFile: string;      // file name inside ModelsDir selected for llama-server
+    LlamaPort: Integer;          // built-in llama-server port
+    LlamaContext: Integer;       // context size for llama-server
+    UseExternalLocal: Boolean;   // use an existing local service (LM Studio/Ollama)
+    ExternalLocalURL: string;    // e.g. http://127.0.0.1:1234/v1
+    ModelsDir: string;           // empty = <exe>/data/models
+    DeepSeekKey: string;
+    DeepSeekModel: string;
+    OpenAIKey: string;
+    OpenAIBase: string;
+    OpenAIModel: string;
     constructor Create;
     procedure Load(const AFile: string);
     procedure Save(const AFile: string);
@@ -102,6 +117,20 @@ begin
   SystemPrompt := '你是 Z-AgentChat 的智能助手，回答准确、简洁、友好，默认使用用户所用的语言回复。';
   HistoryLimit := 12;
   TimeoutSec := 180;
+  AutoStart := True;
+  AgentMode := True;
+  AutoDownloadModel := True;
+  LocalModelFile := '';
+  LlamaPort := 18080;
+  LlamaContext := 8192;
+  UseExternalLocal := False;
+  ExternalLocalURL := 'http://127.0.0.1:1234/v1';
+  ModelsDir := '';
+  DeepSeekKey := '';
+  DeepSeekModel := 'deepseek-chat';
+  OpenAIKey := '';
+  OpenAIBase := '';
+  OpenAIModel := 'gpt-4o-mini';
 end;
 
 function UnescapeSetting(const S: string): string;
@@ -211,12 +240,65 @@ begin
         N := StrToIntDef(Trim(Val), TimeoutSec);
         if (N >= 5) and (N <= 3600) then
           TimeoutSec := N;
+      end
+      else if Key = 'auto_start' then
+        AutoStart := Trim(Val) <> '0'
+      else if Key = 'agent_mode' then
+        AgentMode := Trim(Val) <> '0'
+      else if Key = 'auto_download_model' then
+        AutoDownloadModel := Trim(Val) <> '0'
+      else if Key = 'local_model_file' then
+        LocalModelFile := Trim(Val)
+      else if Key = 'llama_port' then
+      begin
+        N := StrToIntDef(Trim(Val), LlamaPort);
+        if (N >= 1024) and (N <= 65535) then
+          LlamaPort := N;
+      end
+      else if Key = 'llama_context' then
+      begin
+        N := StrToIntDef(Trim(Val), LlamaContext);
+        if (N >= 1024) and (N <= 131072) then
+          LlamaContext := N;
+      end
+      else if Key = 'use_external_local' then
+        UseExternalLocal := Trim(Val) <> '0'
+      else if Key = 'external_local_url' then
+      begin
+        if Trim(Val) <> '' then
+          ExternalLocalURL := Trim(Val);
+      end
+      else if Key = 'models_dir' then
+        ModelsDir := Trim(Val)
+      else if Key = 'deepseek_key' then
+        DeepSeekKey := Trim(Val)
+      else if Key = 'deepseek_model' then
+      begin
+        if Trim(Val) <> '' then
+          DeepSeekModel := Trim(Val);
+      end
+      else if Key = 'openai_key' then
+        OpenAIKey := Trim(Val)
+      else if Key = 'openai_base' then
+        OpenAIBase := Trim(Val)
+      else if Key = 'openai_model' then
+      begin
+        if Trim(Val) <> '' then
+          OpenAIModel := Trim(Val);
       end;
     end;
   finally
     Lines.Free;
   end;
   // restore loop variable I wasn't used for lines after inner use is fine
+end;
+
+function BoolToSetting(AValue: Boolean): string;
+begin
+  if AValue then
+    Result := '1'
+  else
+    Result := '0';
 end;
 
 procedure TAppSettings.Save(const AFile: string);
@@ -234,6 +316,20 @@ begin
     Lines.Add('system_prompt=' + EscapeSetting(SystemPrompt));
     Lines.Add('history_limit=' + IntToStr(HistoryLimit));
     Lines.Add('timeout_sec=' + IntToStr(TimeoutSec));
+    Lines.Add('auto_start=' + BoolToSetting(AutoStart));
+    Lines.Add('agent_mode=' + BoolToSetting(AgentMode));
+    Lines.Add('auto_download_model=' + BoolToSetting(AutoDownloadModel));
+    Lines.Add('local_model_file=' + EscapeSetting(Trim(LocalModelFile)));
+    Lines.Add('llama_port=' + IntToStr(LlamaPort));
+    Lines.Add('llama_context=' + IntToStr(LlamaContext));
+    Lines.Add('use_external_local=' + BoolToSetting(UseExternalLocal));
+    Lines.Add('external_local_url=' + EscapeSetting(Trim(ExternalLocalURL)));
+    Lines.Add('models_dir=' + EscapeSetting(Trim(ModelsDir)));
+    Lines.Add('deepseek_key=' + EscapeSetting(Trim(DeepSeekKey)));
+    Lines.Add('deepseek_model=' + EscapeSetting(Trim(DeepSeekModel)));
+    Lines.Add('openai_key=' + EscapeSetting(Trim(OpenAIKey)));
+    Lines.Add('openai_base=' + EscapeSetting(Trim(OpenAIBase)));
+    Lines.Add('openai_model=' + EscapeSetting(Trim(OpenAIModel)));
     Lines.SaveToFile(AFile);
   finally
     Lines.Free;

@@ -22,9 +22,12 @@ project ZAgentChat begin
   unit   = 'src\ZAgentChat.Types.pas',
            'src\ZAgentChat.Theme.pas',
            'src\ZAgentChat.Store.pas',
+           'src\ZAgentChat.Runtime.pas',
+           'src\ZAgentChat.Models.pas',
            'src\ZAgentChat.Api.pas',
            'src\ZAgentChat.Markdown.pas',
            'src\ZAgentChat.Settings.pas',
+           'src\ZAgentChat.ModelCenter.pas',
            'src\ZAgentChat.Cli.pas',
            'src\ZAgentChat.Main.pas';
 end;

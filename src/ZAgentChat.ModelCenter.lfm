@@ -1,0 +1,185 @@
+object ModelCenterForm: TModelCenterForm
+  Left = 220
+  Top = 140
+  BorderIcons = [biSystemMenu]
+  BorderStyle = bsDialog
+  Caption = '模型中心 · Z-AgentChat'
+  ClientHeight = 610
+  ClientWidth = 780
+  Color = clBtnFace
+  DoubleBuffered = True
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -14
+  Font.Name = 'Microsoft YaHei UI'
+  Font.Style = []
+  Position = poOwnerFormCenter
+  OnCloseQuery = FormCloseQuery
+  OnCreate = FormCreate
+  object LblTitle: TLabel
+    Left = 24
+    Top = 16
+    Width = 140
+    Height = 28
+    Caption = '模型中心'
+    Font.Height = -21
+    Font.Name = 'Microsoft YaHei UI'
+    Font.Style = [fsBold]
+    ParentFont = False
+  end
+  object LblSub: TLabel
+    Left = 24
+    Top = 52
+    Width = 560
+    Height = 16
+    Caption = '运行时下载本地大模型 · 自备 GGUF 模型放入模型目录即可使用'
+    Font.Height = -12
+    ParentFont = False
+  end
+  object LblCatalog: TLabel
+    Left = 24
+    Top = 80
+    Width = 520
+    Height = 18
+    Caption = '可下载模型（ModelScope 国内源直连，失败自动回退 HF 镜像）'
+  end
+  object LbCatalog: TListBox
+    Left = 24
+    Top = 102
+    Width = 732
+    Height = 168
+    BorderStyle = bsSingle
+    ItemHeight = 23
+    TabOrder = 0
+    OnClick = LbCatalogClick
+  end
+  object LblDetail: TLabel
+    Left = 24
+    Top = 280
+    Width = 732
+    Height = 38
+    AutoSize = False
+    Caption = '选择一个模型查看说明'
+    Font.Height = -13
+    ParentFont = False
+    WordWrap = True
+  end
+  object BtnDownload: TButton
+    Left = 24
+    Top = 326
+    Width = 164
+    Height = 36
+    Caption = '下载并使用'
+    TabOrder = 1
+    OnClick = BtnDownloadClick
+  end
+  object BtnCancelDl: TButton
+    Left = 198
+    Top = 326
+    Width = 110
+    Height = 36
+    Caption = '取消下载'
+    Enabled = False
+    TabOrder = 2
+    OnClick = BtnCancelDlClick
+  end
+  object Progress: TProgressBar
+    Left = 322
+    Top = 334
+    Width = 280
+    Height = 18
+    Min = 0
+    Max = 100
+    TabOrder = 3
+  end
+  object LblProgress: TLabel
+    Left = 612
+    Top = 324
+    Width = 144
+    Height = 38
+    AutoSize = False
+    Caption = '就绪'
+    Font.Height = -12
+    ParentFont = False
+    WordWrap = True
+  end
+  object LblLocal: TLabel
+    Left = 24
+    Top = 380
+    Width = 560
+    Height = 18
+    Caption = '已安装 / 本地模型（模型目录中的 GGUF 文件）'
+  end
+  object BtnOpenDir: TButton
+    Left = 448
+    Top = 372
+    Width = 148
+    Height = 28
+    Caption = '打开模型目录'
+    TabOrder = 4
+    OnClick = BtnOpenDirClick
+  end
+  object BtnRefresh: TButton
+    Left = 604
+    Top = 372
+    Width = 152
+    Height = 28
+    Caption = '刷新列表'
+    TabOrder = 5
+    OnClick = BtnRefreshClick
+  end
+  object LbLocal: TListBox
+    Left = 24
+    Top = 406
+    Width = 732
+    Height = 106
+    BorderStyle = bsSingle
+    ItemHeight = 23
+    TabOrder = 6
+    OnClick = LbLocalClick
+  end
+  object LblRuntime: TLabel
+    Left = 24
+    Top = 524
+    Width = 732
+    Height = 20
+    AutoSize = False
+    Caption = '本地推理服务：未启动'
+    Font.Height = -12
+    ParentFont = False
+  end
+  object BtnUse: TButton
+    Left = 24
+    Top = 554
+    Width = 156
+    Height = 36
+    Caption = '使用此模型'
+    TabOrder = 7
+    OnClick = BtnUseClick
+  end
+  object BtnDelete: TButton
+    Left = 190
+    Top = 554
+    Width = 116
+    Height = 36
+    Caption = '删除模型'
+    TabOrder = 8
+    OnClick = BtnDeleteClick
+  end
+  object BtnClose: TButton
+    Left = 636
+    Top = 554
+    Width = 120
+    Height = 36
+    Cancel = True
+    Caption = '关闭'
+    TabOrder = 9
+    OnClick = BtnCloseClick
+  end
+  object Timer1: TTimer
+    Interval = 250
+    OnTimer = Timer1Timer
+    Left = 720
+    Top = 16
+  end
+end

@@ -98,6 +98,14 @@
                 <IsPartOfProject Value="True"/>
             </Unit>
             <Unit>
+                <Filename Value="ZAgentChat.Runtime.pas"/>
+                <IsPartOfProject Value="True"/>
+            </Unit>
+            <Unit>
+                <Filename Value="ZAgentChat.Models.pas"/>
+                <IsPartOfProject Value="True"/>
+            </Unit>
+            <Unit>
                 <Filename Value="ZAgentChat.Api.pas"/>
                 <IsPartOfProject Value="True"/>
             </Unit>
@@ -108,6 +116,13 @@
             <Unit>
                 <Filename Value="ZAgentChat.Settings.pas"/>
                 <ComponentName Value="SettingsForm"/>
+                <HasResources Value="True"/>
+                <ResourceBaseClass Value="Form"/>
+                <IsPartOfProject Value="True"/>
+            </Unit>
+            <Unit>
+                <Filename Value="ZAgentChat.ModelCenter.pas"/>
+                <ComponentName Value="ModelCenterForm"/>
                 <HasResources Value="True"/>
                 <ResourceBaseClass Value="Form"/>
                 <IsPartOfProject Value="True"/>
