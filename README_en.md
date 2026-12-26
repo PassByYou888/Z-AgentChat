@@ -63,7 +63,7 @@ Links:
 
 - GitHub Releases: <https://github.com/PassByYou888/Z-AgentChat/releases/latest>
 - Gitee releases: <https://gitee.com/passbyyou888/z-agentchat/releases>
-- Project page: <https://zpascal.net/z-agentchat.html>
+- Project page: <https://zpascal.net/project.html?id=z-agentchat>
 
 ## Screenshots
 

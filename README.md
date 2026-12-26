@@ -63,7 +63,7 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话工具**：用 **Lazarus +
 
 - GitHub Releases：<https://github.com/PassByYou888/Z-AgentChat/releases/latest>
 - Gitee 发布页：<https://gitee.com/passbyyou888/z-agentchat/releases>
-- 运营站项目页：<https://zpascal.net/z-agentchat.html>
+- 运营站项目页：<https://zpascal.net/project.html?id=z-agentchat>
 
 ## 界面截图
 
