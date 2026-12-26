@@ -16,7 +16,7 @@
 - 真实网关问答：通过本机已有 19100 网关，`--ask` 文本模型 `local/qwen3-4b-instruct-2507` 约 1.1 秒返回 95 字符；`--image` 视觉模型 `local/qwen3-vl-4b-instruct` 约 2.7 秒返回 46 字符并正确识别桌面界面。
 - 界面：`--demo-shot` 生成浅色、深色、空状态三张 1220×820 真实客户区截图并逐张目检；修复首条消息坐标偏移、搜索框占位被原生 EDIT 遮挡、缩略图裁剪、月牙图标与选中项删除按钮重叠等问题。
 - 安装程序：Inno Setup 7.1.1 生成 `ZAgentChat-Setup-2.1.0.exe`（30,262,576 字节）与便携包 `zagentchat-win64-v2.1.0-portable.zip`（47,957,890 字节）；静默安装（1,581 文件 / 125,283,839 字节）后安装目录内 `--version` 为 2.1.0、`--smoke` 97/97；静默卸载退出码 0、注册表卸载项移除、仅余空 `data` 目录。
-- 未在图形界面自动化点击验证：拖放、Ctrl+V 粘贴、多选文件对话框、搜索过滤、模型菜单、滚动条拖动与“回到最新”、附件实际随 GUI 发送（附件注入由 smoke 覆盖）。DeepSeek / OpenAI 云端账号仍无可用 Key。
+- 未在图形界面自动化点击验证：拖放、Ctrl+V 粘贴、多选文件对话框、搜索过滤、模型菜单、滚动条拖动与“回到最新”、附件实际随 GUI 发送（附件注入由 smoke 覆盖）。DeepSeek 云端账号已用真实 Key 经 19100 网关完成 Z-AgentChat 真实调用验证（`deepseek/deepseek-chat` 流式与 `deepseek/deepseek-flash` 非流式）；OpenAI 云端账号仍无可用 Key。
 
 以下为 v2.0.0 历史验证记录：
 ## 已验证（v2.0.0）
@@ -39,7 +39,7 @@
 
 ### 未在 v2 验证的路径
 
-- DeepSeek / OpenAI 云端账号：设置项、settings.ini 往返与网关环境变量传递逻辑已实现并通过离线检查；本机当前环境变量没有可用的 `DEEPSEEK_API_KEY`，因此未做真实云端计费调用。可由用户在设置里填 Key 后验证。
+- DeepSeek / OpenAI 云端账号：设置项、settings.ini 往返与网关环境变量传递逻辑已实现并通过离线检查；2026-12-26 补测用真实 DeepSeek Key 通过本机 19100 网关完成 Z-AgentChat CLI 真实云端调用（流式 `deepseek/deepseek-chat` 与非流式 `deepseek/deepseek-flash` 均成功，网关统计 deepseek 请求成功、local 请求数不变）。OpenAI 云端账号仍无可用 Key，未做真实云端计费调用。
 - 模型中心下载“取消”按钮、视觉模型 Qwen3-VL 4B 的下载与真实读图（v1 曾用外部视觉模型验证识图链路；v2 启动器传入 `--mmproj` 的双文件下载流程未做完整真实下载验证）。
 - 设置对话框 / 模型中心对话框的真实鼠标点击自动化（仅人工目检编译与代码路径，未做 UI 自动化脚本）。
 

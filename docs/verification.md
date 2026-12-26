@@ -21,18 +21,21 @@ bin\zagentchat.exe --smoke
 - 结果：`Z-AgentChat smoke test v2.1.0`，`SMOKE RESULT: checks=97 failed=0`，`SMOKE OK checks=97 failed=0`，退出码 0。
 - v2.1 新增覆盖：9 个典型扩展名进入白名单、6 个二进制扩展名拒绝、图片扩展名分流、文件语言识别、徽标文本、文件大小格式、文件对话框过滤器包含代码与图片、读取中文文本文件、附件注入请求 JSON（含文件名 / 语言代码围栏 / 中文内容 / 用户问题）、注入后 JSON 仍合法、不支持扩展名拒绝、仅文件会话标题；会话往返额外检查 `files` 数组持久化。
 
-## 3. 真实网关问答（文本 + 视觉）
+## 3. 真实网关问答（文本 + 视觉 + DeepSeek 云端）
 
 使用本机已存在的 Z-AgentHub 中转网关 `http://127.0.0.1:19100`（不启动/不杀死外部服务）：
 
 ```powershell
 bin\zagentchat.exe --ask="用一句话介绍你自己" --model=local/qwen3-4b-instruct-2507 --out=Temp\ask_v21.txt
 bin\zagentchat.exe --ask="这张图是什么界面？只说一句" --image=Temp\shots\light.png --model=local/qwen3-vl-4b-instruct --out=Temp\ask_vision_v21.txt
+bin\zagentchat.exe --ask="用一句话介绍你自己，并说明你是什么模型。" --model=deepseek/deepseek-chat --out=Temp\ds_chat_v21.txt
+bin\zagentchat.exe --ask="中国的首都是哪里？只答城市名。" --model=deepseek/deepseek-flash --stream=0 --out=Temp\ds_flash_v21.txt
 ```
 
 - 文本问答：退出码 0，耗时约 1.1 秒，返回 95 字符：“你好！我是Z-AgentChat的智能助手，专注于提供准确、简洁且友好的帮助。”
 - 视觉问答：退出码 0，耗时约 2.7 秒，返回 46 字符：“这是 Z-AgentChat 的对话工作台界面。”
-- 说明：该验证走 CLI 的 `TChatRequest` / `BuildChatRequestJSON` 链路；GUI 内拖放/粘贴后的实际发送未做鼠标自动化，但附件注入逻辑由上方 smoke 检查覆盖。
+- DeepSeek 云端（2026-12-26 补测，真实 Key 仅从私有凭据文档读入内存、未写入仓库或日志）：`--list-models` 识别 `deepseek/deepseek-chat`、`deepseek/deepseek-flash`、`deepseek/deepseek-v4-pro` 三个云模型（均 `vision=0`）；`deepseek/deepseek-chat` 流式退出码 0，返回 113 字符：“我是 Z-AgentChat 的智能助手，可以帮你解答问题和处理任务；我是 DeepSeek 最新版模型。”；`deepseek/deepseek-flash` 非流式退出码 0，返回 6 字符：“北京”。网关 `/health` 统计：验证前后 deepseek 请求数 1→2、本地请求数保持 22，确认请求实际由 DeepSeek 官方云 API 处理。
+- 说明：上述验证走 CLI 的 `TChatRequest` / `BuildChatRequestJSON` 链路；GUI 内拖放/粘贴后的实际发送未做鼠标自动化，但附件注入逻辑由上方 smoke 检查覆盖。DeepSeek 官方 API 不接收图片，带图请求应继续选择本地视觉模型或 OpenAI 视觉模型。
 
 ## 4. 界面截图
 
@@ -87,5 +90,5 @@ pwsh -File tools\build_installer.ps1 -Iscc "<ISCC.exe 路径>" -PortableZip
 
 - 拖放（`AllowDropFiles` + 子控件 `DragAcceptFiles`）、`Ctrl+V` 粘贴图片、多选文件对话框与附件卡片移除按钮未做 GUI 自动化点击；仅完成编译、smoke 逻辑检查与代码路径审查。
 - 搜索过滤、模型菜单、重试/重新生成、主题切换、滚动条拖动与“回到最新”未做鼠标自动化；三张静态截图只覆盖初始渲染。
-- DeepSeek / OpenAI 云端账号仍无可用 Key，未做真实云端调用。
+- DeepSeek 云端账号已用真实 Key 经 19100 网关验证流式 `deepseek/deepseek-chat` 与非流式 `deepseek/deepseek-flash` 真实调用通过；OpenAI 云端账号仍无可用 Key，未做真实云端调用。
 - Linux 上未验证 v2 运行时托管、附件与安装流程；仅 Windows x64 受支持。
