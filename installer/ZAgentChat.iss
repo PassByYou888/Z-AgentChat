@@ -8,7 +8,7 @@
 #endif
 
 #define MyAppName "Z-AgentChat"
-#define MyAppVersion "3.2.0"
+#define MyAppVersion "3.3.0"
 #define MyAppPublisher "PassByYou888"
 #define MyAppURL "https://zpascal.net/project.html?id=z-agentchat"
 #define MyAppExeName "zagentchat.exe"
