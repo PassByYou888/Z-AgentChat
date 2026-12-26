@@ -1,0 +1,64 @@
+# Z-AgentChat
+
+> Standalone desktop chat client for the Z-AgentHub relay gateway, written in Lazarus + Free Pascal (LCL). Simple, clean and practical: multi-session chat, streaming replies, Markdown rendering, image understanding and light/dark themes in a single lightweight native window.
+
+- Repository: https://github.com/PassByYou888/Z-AgentChat
+- Author: Lao Zhang (PassByYou888), QQ 600585
+- License: MIT (see LICENSE)
+- Version: 1.0.0
+- Language: Object Pascal (Free Pascal 3.2.2 / Lazarus LCL 4.x)
+- Platform: Windows x64 verified (build + runtime + real gateway + screenshots); Linux x86_64 verified (build + console smoke + headless GUI render)
+- No third-party source dependencies, no database, no telemetry
+
+## What it does
+
+- Talks to an OpenAI-compatible Z-AgentHub relay gateway: `GET /v1/models`, `POST /v1/chat/completions` (SSE stream and non-streaming, multimodal `image_url` content).
+- Local sessions: one JSON per session in `data/sessions/`, settings in `data/settings.ini` next to the executable.
+- UI: custom-painted sidebar, top bar, message bubbles and Markdown blocks (headings, bold, italic, inline code, fenced code with language label, lists, quotes, links); native `TMemo` composer; hit-map based mouse handling.
+- Light and dark themes with a unified palette.
+- Image input via "+ Image" button: PNG/JPEG/BMP/GIF encoded as base64 data URL; vision-capable models are flagged in the model list.
+- Settings: gateway URL (default `http://127.0.0.1:19100`), optional Bearer API key, default model, system prompt, history limit, timeout, theme.
+- Keyboard: Enter sends, Shift+Enter newline, Esc stops generation or closes dialog.
+
+## Source layout
+
+- `src/zagentchat.lpr` — program entry; CLI dispatch or GUI launch; cthreads on UNIX.
+- `src/ZAgentChat.Main.pas` / `.lfm` — main form: layout, paint, hit map, composer, streaming UI.
+- `src/ZAgentChat.Settings.pas` / `.lfm` — settings dialog.
+- `src/ZAgentChat.Api.pas` — gateway client: SSE parser, worker thread `TChatRequest`, request builder, model list, non-stream helper.
+- `src/ZAgentChat.Store.pas` — session and settings persistence.
+- `src/ZAgentChat.Types.pas` — session/message/image model, UTF-8 helpers, Base64, data URL helpers.
+- `src/ZAgentChat.Markdown.pas` — inline Markdown parser and layout metrics.
+- `src/ZAgentChat.Theme.pas` — light/dark palettes.
+- `src/ZAgentChat.Cli.pas` — CLI: `--smoke`, `--ask`, `--list-models`, `--demo-shot`, `--version`, `--help`.
+- `src/ZAgentChat.ConsoleIO.pas` — console output from GUI-subsystem binary (Windows handle writes, stdout elsewhere).
+- `src/ZAgentChat.Utf8Fix.pas` — Windows-only UTF-8 `CompareText` guard for LCL.
+- `pmmake.pms` — PascalMake project (kind=lcl, output=bin, intdir Temp/dcu/ZAgentChat, apptype=gui).
+
+## Build
+
+- Windows: `pmmake pmmake.pms --build --mode=Release --rebuild` (or open `src/zagentchat.lpi` in Lazarus and build Release).
+- Linux: `fpc -B -O2 -dLCL -dLCLgtk2 -Fusrc -Fu<lcl units> -Fu<lcl gtk2 units> -Fu<lazutils units> -FUunits -oout/zagentchat src/zagentchat.lpr`.
+
+## CLI quick reference
+
+- `zagentchat` — start GUI.
+- `zagentchat --ask="question" [--image=file] [--model=id] [--out=file] [--stream=0] [--timeout=sec] [--base-url=url]` — one-shot chat.
+- `zagentchat --list-models [--out=file]` — list gateway models, marks vision models.
+- `zagentchat --smoke` — 53 offline checks, exit 0 on success.
+- `zagentchat --demo-shot=out.png --theme=light|dark` — capture the demo window.
+- `zagentchat --version` / `--help`.
+
+## Verification summary
+
+- Windows x64 + FPC 3.2.2: pmmake Release build OK; `--smoke` 53/53; real gateway text streaming, non-streaming, vision image recognition and `--list-models` all OK; light/dark screenshots reviewed.
+- Linux x86_64 + FPC 3.2.2 / LCL 4.2 gtk2: full build OK; `--smoke` 53/53; headless Xvfb GUI run rendered a 1220x820 screenshot OK. Interactive desktop testing not covered.
+- Not verified: macOS, BSD, ARM, Delphi.
+
+## Docs
+
+- README.md (Chinese) / README_en.md (English)
+- PLATFORM_COMPATIBILITY.md — platform levels and boundaries
+- THIRD_PARTY_NOTICES.md — attribution (FPC RTL/FCL LGPL+exception, LCL modified LGPL; nothing bundled)
+- docs/architecture.md, docs/UI_DESIGN.md, docs/verification.md
+- Screenshots: docs/screenshots/zagentchat_light.png, docs/screenshots/zagentchat_dark.png
