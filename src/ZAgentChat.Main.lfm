@@ -1,0 +1,73 @@
+object AgentChatForm: TAgentChatForm
+  Left = 120
+  Top = 80
+  ClientHeight = 820
+  ClientWidth = 1220
+  Caption = 'Z-AgentChat'
+  Color = clBtnFace
+  DoubleBuffered = True
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -14
+  Font.Name = 'Microsoft YaHei UI'
+  Font.Style = []
+  KeyPreview = True
+  Position = poScreenCenter
+  OnCloseQuery = FormCloseQuery
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  OnKeyDown = FormKeyDown
+  OnShow = FormShow
+  Constraints.MinHeight = 680
+  Constraints.MinWidth = 1000
+  object MemoInput: TMemo
+    Left = 336
+    Top = 732
+    Width = 848
+    Height = 48
+    BorderStyle = bsNone
+    Color = clWhite
+    ScrollBars = ssNone
+    TabOrder = 0
+    WantTabs = True
+    OnChange = MemoInputChange
+    OnEnter = MemoInputEnter
+    OnExit = MemoInputExit
+    OnKeyDown = MemoInputKeyDown
+  end
+  object LblPlaceholder: TLabel
+    Left = 336
+    Top = 734
+    Width = 500
+    Height = 22
+    AutoSize = False
+    Caption = '输入消息，Enter 发送 · Shift+Enter 换行 · 支持粘贴图片'
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clGrayText
+    Font.Height = -14
+    Font.Name = 'Microsoft YaHei UI'
+    Font.Style = []
+    ParentFont = False
+    Transparent = False
+    OnClick = LblPlaceholderClick
+  end
+  object OpenDialogImage: TOpenDialog
+    Filter = '图片文件 (*.png;*.jpg;*.jpeg;*.gif;*.bmp)|*.png;*.jpg;*.jpeg;*.gif;*.bmp|所有文件 (*.*)|*.*'
+    Options = [ofHideReadOnly, ofAllowMultiSelect, ofFileMustExist]
+    Title = '选择图片'
+  end
+  object TimerAnim: TTimer
+    Enabled = False
+    Interval = 360
+    OnTimer = TimerAnimTimer
+  end
+  object TimerToast: TTimer
+    Enabled = False
+    Interval = 2600
+    OnTimer = TimerToastTimer
+  end
+  object TimerConnect: TTimer
+    Interval = 25000
+    OnTimer = TimerConnectTimer
+  end
+end

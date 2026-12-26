@@ -1,0 +1,30 @@
+# Z-AgentChat project definition for PascalMake (pmmake).
+# Source: src\zagentchat.lpr; generated project file: src\zagentchat.lpi.
+# All paths are relative to this script; no drive letters or machine paths.
+
+defaults begin
+  kind        = lcl;
+  apptype     = gui;
+  optimize    = 2;
+  debuginfo   = on;
+  modes       = Debug, Release;
+  defaultmode = Release;
+  unitpath    = 'src';
+  output      = 'bin';
+  intdir      = 'Temp\dcu\ZAgentChat';
+  emitpaths   = off;
+  scan        = off;
+end;
+
+project ZAgentChat begin
+  kind   = lcl;
+  source = 'src\zagentchat.lpr';
+  unit   = 'src\ZAgentChat.Types.pas',
+           'src\ZAgentChat.Theme.pas',
+           'src\ZAgentChat.Store.pas',
+           'src\ZAgentChat.Api.pas',
+           'src\ZAgentChat.Markdown.pas',
+           'src\ZAgentChat.Settings.pas',
+           'src\ZAgentChat.Cli.pas',
+           'src\ZAgentChat.Main.pas';
+end;
