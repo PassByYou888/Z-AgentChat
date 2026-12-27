@@ -16,7 +16,7 @@ interface
 uses
   Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls,
   ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.Api, ZAgentChat.Theme,
-  ZAgentChat.SearchConfigForm;
+  ZAgentChat.SearchConfigForm, ZAgentChat.VoiceConfigForm;
 
 type
   TSettingsForm = class(TForm)
@@ -59,12 +59,14 @@ type
     LblStatus: TLabel;
     BtnReset: TButton;
     BtnZSearch: TButton;
+    BtnVoice: TButton;
     BtnCancel: TButton;
     BtnSave: TButton;
     procedure FormCreate(Sender: TObject);
     procedure BtnTestClick(Sender: TObject);
     procedure BtnResetClick(Sender: TObject);
     procedure BtnZSearchClick(Sender: TObject);
+    procedure BtnVoiceClick(Sender: TObject);
     procedure BtnCancelClick(Sender: TObject);
     procedure BtnSaveClick(Sender: TObject);
   private
@@ -355,6 +357,21 @@ begin
     Dlg.LoadFromConfig(FSourceSettings, FTheme);
     if Dlg.ShowModal = mrOk then
       ShowStatus('ZSearch 联动设置已更新，点击“保存并应用”写入配置', FTheme, False);
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TSettingsForm.BtnVoiceClick(Sender: TObject);
+var
+  Dlg: TVoiceConfigForm;
+begin
+  if FSourceSettings = nil then Exit;
+  Dlg := TVoiceConfigForm.Create(Self);
+  try
+    Dlg.LoadFromConfig(FSourceSettings, FTheme);
+    if Dlg.ShowModal = mrOk then
+      ShowStatus('语音联动设置已更新，点击“保存并应用”写入配置', FTheme, False);
   finally
     Dlg.Free;
   end;

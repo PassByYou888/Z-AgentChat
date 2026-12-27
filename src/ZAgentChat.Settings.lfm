@@ -318,6 +318,15 @@ object SettingsForm: TSettingsForm
     TabOrder = 21
     OnClick = BtnZSearchClick
   end
+  object BtnVoice: TButton
+    Left = 303
+    Top = 736
+    Width = 94
+    Height = 36
+    Caption = '语音联动…'
+    TabOrder = 22
+    OnClick = BtnVoiceClick
+  end
   object BtnCancel: TButton
     Left = 404
     Top = 736

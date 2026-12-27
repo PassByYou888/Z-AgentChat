@@ -27,6 +27,8 @@ project ZAgentChat begin
            'src\ZAgentChat.Api.pas',
            'src\ZAgentChat.Search.pas',
            'src\ZAgentChat.SearchConfigForm.pas',
+           'src\ZAgentChat.Voice.pas',
+           'src\ZAgentChat.VoiceConfigForm.pas',
            'src\ZAgentChat.Markdown.pas',
            'src\ZAgentChat.Files.pas',
            'src\ZAgentChat.Settings.pas',

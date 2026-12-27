@@ -24,10 +24,11 @@ implementation
 uses
   Classes, SysUtils, Graphics, fpjson,
   ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.ConsoleIO, ZAgentChat.Api,
-  ZAgentChat.Runtime, ZAgentChat.Models, ZAgentChat.Files, ZAgentChat.Search;
+  ZAgentChat.Runtime, ZAgentChat.Models, ZAgentChat.Files, ZAgentChat.Search,
+  ZAgentChat.Voice;
 
 const
-  AppVersion = '3.3.0';
+  AppVersion = '3.4.0';
   TinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -69,9 +70,10 @@ begin
   // --ask=... forms
   if (ParamCount > 0) and ((Copy(ParamStr(1), 1, 6) = '--ask=') or
     (Copy(ParamStr(1), 1, 17) = '--download-model=') or
-    (Copy(ParamStr(1), 1, 15) = '--search-probe=')) then
+    (Copy(ParamStr(1), 1, 15) = '--search-probe=') or
+    (Copy(ParamStr(1), 1, 13) = '--voice-test=')) then
     Exit(True);
-  if HasFlag('--download-model') or HasFlag('--search-probe') then
+  if HasFlag('--download-model') or HasFlag('--search-probe') or HasFlag('--voice-test') then
     Exit(True);
 end;
 
@@ -197,6 +199,10 @@ var
   Plan: TSearchPlan;
   OutFit: TSearchOutcome;
   StSearch, StSearch2: TAppSettings;
+  SBuf, SFilt, SSpeakURL, SSpeakErr: string;
+  SParts: TStringArray;
+  SInFence: Boolean;
+  SVoice1, SVoice2: TAppSettings;
 begin
   GChecks := 0;
   GFail := 0;
@@ -660,6 +666,53 @@ begin
   finally
     StSearch.Free;
     StSearch2.Free;
+  end;
+
+  // v3.4 Z Speech Studio bridge: sentence streaming, markdown/code filtering, URL parsing
+  SBuf := '第一句还在生成。第二句';
+  SParts := VoiceExtractSentences(SBuf, False);
+  Chk((Length(SParts) = 1) and (SParts[0] = '第一句还在生成。') and (SBuf = '第二句'),
+    'v3.4 streaming sentence split leaves tail buffered');
+  SParts := VoiceExtractSentences(SBuf, True);
+  Chk((Length(SParts) = 1) and (SParts[0] = '第二句') and (SBuf = ''),
+    'v3.4 flush emits remaining speech tail');
+  SBuf := '版本 3.5 很稳定。继续';
+  SParts := VoiceExtractSentences(SBuf, False);
+  Chk((Length(SParts) = 1) and (Pos('3.5', SParts[0]) > 0), 'v3.4 decimal dot does not split');
+  SInFence := False;
+  SFilt := VoiceFilterStreamCode(SInFence, '先听结论。```pascal' + #10 + 'ShowMessage(1);' + #10 + '```' + #10 + '然后继续。');
+  Chk((not SInFence) and (Pos('ShowMessage', SFilt) = 0) and (Pos('先听结论', SFilt) > 0) and
+    (Pos('然后继续', SFilt) > 0), 'v3.4 streaming code fences are muted');
+  Chk(VoiceTextForSpeech('## 标题' + #10 + '- **要点** 和 `code` 以及 [链接](https://x.test)') =
+    '标题 要点 和 code 以及 链接', 'v3.4 markdown cleaned for speech');
+  Chk(VoiceParseSpeakURL('http://127.0.0.1:8780', '{"ok":true,"url":"/api/audio/a.wav"}',
+    SSpeakURL, SSpeakErr) and (SSpeakURL = 'http://127.0.0.1:8780/api/audio/a.wav'),
+    'v3.4 TTS audio url resolved');
+  Chk(not VoiceParseSpeakURL('http://127.0.0.1:8780', '{"ok":false}', SSpeakURL, SSpeakErr),
+    'v3.4 TTS missing url rejected');
+  SVoice1 := TAppSettings.Create;
+  SVoice2 := TAppSettings.Create;
+  try
+    SVoice1.TtsURL := 'http://127.0.0.1:8780';
+    SVoice1.TtsVoice := 'sapi:microsoft_yaoyao';
+    SVoice1.TtsEngine := 'sapi';
+    SVoice1.TtsSpeed := 1.15;
+    SVoice1.TtsAutoSpeak := True;
+    SVoice1.AsrURL := 'http://127.0.0.1:8781';
+    SVoice1.AsrTarget := 'agentchat';
+    SVoice1.AsrAutoListen := True;
+    TmpSettings := IncludeTrailingPathDelimiter(AppDataDir) + 'smoke_voice_cfg.tmp';
+    SVoice1.Save(TmpSettings);
+    SVoice2.Load(TmpSettings);
+    Chk((SVoice2.TtsURL = 'http://127.0.0.1:8780') and
+      (SVoice2.TtsVoice = 'sapi:microsoft_yaoyao') and (SVoice2.TtsEngine = 'sapi') and
+      (Abs(SVoice2.TtsSpeed - 1.15) < 0.001) and SVoice2.TtsAutoSpeak and
+      (SVoice2.AsrURL = 'http://127.0.0.1:8781') and (SVoice2.AsrTarget = 'agentchat') and
+      SVoice2.AsrAutoListen, 'v3.4 voice settings round-trip');
+    DeleteFile(TmpSettings);
+  finally
+    SVoice1.Free;
+    SVoice2.Free;
   end;
 
   ConOutLn(Format('SMOKE %s checks=%d failed=%d', ['RESULT:', GChecks, GFail]));
@@ -1156,6 +1209,135 @@ begin
     Result := 1;
 end;
 
+function RunVoiceTest: Integer;
+var
+  S: TAppSettings;
+  Err, Val, ItemText, Tmp: string;
+  Voices: TVoiceInfoArray;
+  Sp: TVoiceSpeaker;
+  L: TVoiceAsrListener;
+  I, WaitSec, WaitMs: Integer;
+  Online, HaveASR: Boolean;
+  Texts: TStringArray;
+  Start: QWord;
+  TtsOk, AsrOk, VoiceOk, SpeakOk: Boolean;
+  OutFile: string;
+  Lines: TStringList;
+
+  procedure Emit(const S1: string);
+  begin
+    ConOutLn(S1);
+    Lines.Add(S1);
+  end;
+
+begin
+  Lines := TStringList.Create;
+  GetParamValue('--out', OutFile);
+  S := TAppSettings.Create;
+  TtsOk := False;
+  AsrOk := False;
+  VoiceOk := False;
+  SpeakOk := False;
+  HaveASR := False;
+  WaitSec := 4;
+  if GetParamValue('--voice-test', Val) then
+  begin
+    try
+      WaitSec := StrToInt(Trim(Val));
+    except
+      WaitSec := 4;
+    end;
+    if WaitSec < 0 then
+      WaitSec := 0;
+    if WaitSec > 30 then
+      WaitSec := 30;
+  end;
+  try
+    S.Load(SettingsFile);
+    Emit('VOICE TEST tts=' + S.TtsURL + ' asr=' + S.AsrURL + ' target=' + S.AsrTarget);
+    TtsOk := VoiceProbe(S.TtsURL, Err);
+    Emit('tts_probe=' + ProbeBoolStr(TtsOk) + ' error=' + Err);
+    AsrOk := VoiceProbe(S.AsrURL, Err);
+    Emit('asr_probe=' + ProbeBoolStr(AsrOk) + ' error=' + Err);
+    VoiceOk := VoiceGetVoices(S.TtsURL, Voices, Err);
+    Emit('voices=' + IntToStr(Length(Voices)) + ' ok=' + ProbeBoolStr(VoiceOk) + ' error=' + Err);
+    if VoiceOk then
+      for I := 0 to High(Voices) do
+        Emit('  voice=' + Voices[I].Id + ' | ' + Voices[I].Name + ' | ' + Voices[I].Provider);
+    if TtsOk then
+    begin
+      Sp := TVoiceSpeaker.Create(S.TtsURL, S.TtsVoice, S.TtsEngine, S.TtsSpeed);
+      try
+        Sp.Enqueue('Z Agent Chat 语音播报联动测试。');
+        Start := GetTickCount64;
+        while (not Sp.IsIdle) and (GetTickCount64 - Start < 20000) do
+          Sleep(100);
+        if Sp.TakeError(Err) then
+          Emit('speak_ok=0 error=' + Err)
+        else if not Sp.IsIdle then
+          Emit('speak_ok=0 error=playback timeout')
+        else
+        begin
+          SpeakOk := True;
+          Emit('speak_ok=1 voice=' + S.TtsVoice + ' engine=' + S.TtsEngine);
+        end;
+      finally
+        Sp.Free;
+      end;
+    end;
+    if AsrOk then
+    begin
+      L := TVoiceAsrListener.Create(S.AsrURL, S.AsrTarget);
+      try
+        // give the first poll time to record the existing deliveries as baseline
+        Sleep(900);
+        Emit('asr_watch_seconds=' + IntToStr(WaitSec));
+        Start := GetTickCount64;
+        while GetTickCount64 - Start < QWord(WaitSec) * 1000 do
+        begin
+          if L.TakeState(Online, Err) then
+            Emit('asr_state=' + ProbeBoolStr(Online) + ' detail=' + Err);
+          Texts := L.DrainTexts;
+          for I := 0 to High(Texts) do
+          begin
+            HaveASR := True;
+            Emit('asr_text=' + Texts[I]);
+          end;
+          Sleep(100);
+        end;
+      finally
+        L.Free;
+      end;
+    end;
+    Tmp := '';
+    ItemText := '';
+    if (not HaveASR) and (WaitSec = 0) then
+      Emit('asr_text_note=not waited');
+    if TtsOk and AsrOk and VoiceOk and SpeakOk then
+    begin
+      Emit('VOICE TEST OK');
+      Result := 0;
+    end
+    else
+    begin
+      Emit('VOICE TEST FAILED');
+      Result := 1;
+    end;
+    WaitMs := 0;
+    if (Tmp = '') and (ItemText = '') and (WaitMs = 0) then ;
+  finally
+    if OutFile <> '' then
+    begin
+      try
+        Lines.SaveToFile(OutFile);
+      except
+      end;
+    end;
+    Lines.Free;
+    S.Free;
+  end;
+end;
+
 function RunCli: Integer;
 var
   Val: string;
@@ -1176,8 +1358,9 @@ begin
     ConOutLn('  Z-AgentChat.exe --download-model=<id> 下载目录中的模型到数据目录');
     ConOutLn('  Z-AgentChat.exe --runtime-status      查看内置运行时与本地模型状态');
     ConOutLn('  Z-AgentChat.exe --smoke               内置自测（不访问网络）');
+    ConOutLn('  Z-AgentChat.exe --voice-test[=秒]     诊断 zTTS/zASR 连接、音色、播报与听写通道');
     ConOutLn('  Z-AgentChat.exe --search-probe="问题"  调用 ZSearch Studio 引擎池做一次联网搜索诊断');
-    ConOutLn('  Z-AgentChat.exe --demo-shot=out.png --theme=light|dark   生成演示界面截图');
+    ConOutLn('  Z-AgentChat.exe --demo-shot=out.png --theme=light|dark   生成演示界面截图（加 --demo-voice 截语音设置窗）');
     ConOutLn('  Z-AgentChat.exe --version');
     Exit(0);
   end;
@@ -1193,6 +1376,8 @@ begin
     Exit(RunDownloadModel);
   if HasFlag('--search-probe') or GetParamValue('--search-probe', Val) then
     Exit(RunSearchProbe);
+  if HasFlag('--voice-test') or GetParamValue('--voice-test', Val) then
+    Exit(RunVoiceTest);
   if GetParamValue('--ask', Val) then
     Exit(RunAsk);
   Result := 0;

@@ -1,0 +1,246 @@
+object VoiceConfigForm: TVoiceConfigForm
+  Left = 240
+  Top = 140
+  BorderIcons = [biSystemMenu]
+  BorderStyle = bsDialog
+  Caption = '语音联动设置 · Z-AgentChat'
+  ClientHeight = 660
+  ClientWidth = 700
+  Color = clBtnFace
+  DoubleBuffered = True
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -14
+  Font.Name = 'Microsoft YaHei UI'
+  Font.Style = []
+  Position = poOwnerFormCenter
+  OnCreate = FormCreate
+  object LblTitle: TLabel
+    Left = 28
+    Top = 16
+    Width = 420
+    Height = 28
+    Caption = '语音联动（Z Speech Studio）'
+    Font.Height = -21
+    Font.Name = 'Microsoft YaHei UI'
+    Font.Style = [fsBold]
+    ParentFont = False
+  end
+  object LblSub: TLabel
+    Left = 28
+    Top = 50
+    Width = 644
+    Height = 20
+    AutoSize = False
+    Caption = '接入 zTTS-Studio（流式播报）与 zASR-Studio（听写纠错），统一在对话窗口内使用。'
+    Font.Height = -12
+    ParentFont = False
+  end
+  object LblTtsTitle: TLabel
+    Left = 28
+    Top = 84
+    Width = 300
+    Height = 20
+    Caption = '语音播报 · zTTS-Studio'
+    Font.Height = -15
+    Font.Style = [fsBold]
+    ParentFont = False
+  end
+  object LblTtsURL: TLabel
+    Left = 28
+    Top = 110
+    Width = 200
+    Height = 18
+    Caption = 'TTS 服务地址'
+  end
+  object EdTtsURL: TEdit
+    Left = 28
+    Top = 130
+    Width = 442
+    Height = 30
+    TabOrder = 0
+  end
+  object BtnTtsOpen: TButton
+    Left = 478
+    Top = 129
+    Width = 96
+    Height = 32
+    Caption = '打开 Studio'
+    TabOrder = 1
+    OnClick = BtnTtsOpenClick
+  end
+  object BtnTtsProbe: TButton
+    Left = 582
+    Top = 129
+    Width = 90
+    Height = 32
+    Caption = '检测连接'
+    TabOrder = 2
+    OnClick = BtnTtsProbeClick
+  end
+  object LblVoice: TLabel
+    Left = 28
+    Top = 168
+    Width = 200
+    Height = 18
+    Caption = '播报音色（SAPI 音色或克隆音色）'
+  end
+  object CbVoice: TComboBox
+    Left = 28
+    Top = 188
+    Width = 472
+    Height = 30
+    TabOrder = 3
+  end
+  object BtnRefreshVoices: TButton
+    Left = 508
+    Top = 187
+    Width = 164
+    Height = 32
+    Caption = '刷新音色列表'
+    TabOrder = 4
+    OnClick = BtnRefreshVoicesClick
+  end
+  object LblEngine: TLabel
+    Left = 28
+    Top = 230
+    Width = 160
+    Height = 18
+    Caption = '合成引擎'
+  end
+  object CbEngine: TComboBox
+    Left = 28
+    Top = 250
+    Width = 170
+    Height = 30
+    Style = csDropDownList
+    TabOrder = 5
+  end
+  object LblSpeed: TLabel
+    Left = 218
+    Top = 230
+    Width = 160
+    Height = 18
+    Caption = '语速（0.5 – 2.0）'
+  end
+  object EdSpeed: TEdit
+    Left = 218
+    Top = 250
+    Width = 100
+    Height = 30
+    TabOrder = 6
+  end
+  object ChkTtsAuto: TCheckBox
+    Left = 344
+    Top = 254
+    Width = 328
+    Height = 24
+    Caption = '自动流式播报助手回复（边生成边按句播报）'
+    TabOrder = 7
+  end
+  object LblAsrTitle: TLabel
+    Left = 28
+    Top = 302
+    Width = 300
+    Height = 20
+    Caption = '语音听写 · zASR-Studio'
+    Font.Height = -15
+    Font.Style = [fsBold]
+    ParentFont = False
+  end
+  object LblAsrURL: TLabel
+    Left = 28
+    Top = 328
+    Width = 200
+    Height = 18
+    Caption = 'ASR 服务地址'
+  end
+  object EdAsrURL: TEdit
+    Left = 28
+    Top = 348
+    Width = 442
+    Height = 30
+    TabOrder = 8
+  end
+  object BtnAsrOpen: TButton
+    Left = 478
+    Top = 347
+    Width = 96
+    Height = 32
+    Caption = '打开 Studio'
+    TabOrder = 9
+    OnClick = BtnAsrOpenClick
+  end
+  object BtnAsrProbe: TButton
+    Left = 582
+    Top = 347
+    Width = 90
+    Height = 32
+    Caption = '检测连接'
+    TabOrder = 10
+    OnClick = BtnAsrProbeClick
+  end
+  object LblTarget: TLabel
+    Left = 28
+    Top = 386
+    Width = 220
+    Height = 18
+    Caption = '焦点目标（默认 agentchat）'
+  end
+  object EdAsrTarget: TEdit
+    Left = 28
+    Top = 406
+    Width = 212
+    Height = 30
+    TabOrder = 11
+  end
+  object ChkAsrAuto: TCheckBox
+    Left = 260
+    Top = 410
+    Width = 412
+    Height = 24
+    Caption = '启动 Z-AgentChat 时自动开启听写监听'
+    TabOrder = 12
+  end
+  object LblAsrHint: TLabel
+    Left = 28
+    Top = 450
+    Width = 644
+    Height = 40
+    AutoSize = False
+    WordWrap = True
+    Caption = '听写开启后，zASR-Studio 识别并润色的文本会经焦点目标通道自动填入本应用输入框；不安装、不使用 Windows 键盘钩子。'
+    Font.Height = -12
+    ParentFont = False
+  end
+  object LblStatus: TLabel
+    Left = 28
+    Top = 500
+    Width = 644
+    Height = 40
+    AutoSize = False
+    WordWrap = True
+    Font.Height = -12
+    ParentFont = False
+  end
+  object BtnCancel: TButton
+    Left = 464
+    Top = 570
+    Width = 100
+    Height = 36
+    Cancel = True
+    Caption = '取消'
+    TabOrder = 13
+    OnClick = BtnCancelClick
+  end
+  object BtnSave: TButton
+    Left = 572
+    Top = 570
+    Width = 100
+    Height = 36
+    Caption = '保存并应用'
+    Default = True
+    TabOrder = 14
+    OnClick = BtnSaveClick
+  end
+end

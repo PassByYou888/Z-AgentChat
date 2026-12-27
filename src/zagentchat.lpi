@@ -110,6 +110,28 @@
                 <IsPartOfProject Value="True"/>
             </Unit>
             <Unit>
+                <Filename Value="ZAgentChat.Search.pas"/>
+                <IsPartOfProject Value="True"/>
+            </Unit>
+            <Unit>
+                <Filename Value="ZAgentChat.SearchConfigForm.pas"/>
+                <ComponentName Value="SearchConfigForm"/>
+                <HasResources Value="True"/>
+                <ResourceBaseClass Value="Form"/>
+                <IsPartOfProject Value="True"/>
+            </Unit>
+            <Unit>
+                <Filename Value="ZAgentChat.Voice.pas"/>
+                <IsPartOfProject Value="True"/>
+            </Unit>
+            <Unit>
+                <Filename Value="ZAgentChat.VoiceConfigForm.pas"/>
+                <ComponentName Value="VoiceConfigForm"/>
+                <HasResources Value="True"/>
+                <ResourceBaseClass Value="Form"/>
+                <IsPartOfProject Value="True"/>
+            </Unit>
+            <Unit>
                 <Filename Value="ZAgentChat.Markdown.pas"/>
                 <IsPartOfProject Value="True"/>
             </Unit>

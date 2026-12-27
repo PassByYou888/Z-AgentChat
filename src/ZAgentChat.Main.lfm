@@ -137,4 +137,8 @@ object AgentChatForm: TAgentChatForm
     Interval = 25000
     OnTimer = TimerConnectTimer
   end
+  object TimerVoice: TTimer
+    Interval = 150
+    OnTimer = TimerVoiceTimer
+  end
 end

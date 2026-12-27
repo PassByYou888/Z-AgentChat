@@ -23,7 +23,8 @@ uses
   ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.Api, ZAgentChat.Theme,
   ZAgentChat.Markdown, ZAgentChat.Settings, ZAgentChat.Models,
   ZAgentChat.Runtime, ZAgentChat.ModelCenter, ZAgentChat.Files, ZAgentChat.Rag,
-  ZAgentChat.Search, ZAgentChat.SearchConfigForm, Windows, ShellApi;
+  ZAgentChat.Search, ZAgentChat.SearchConfigForm, ZAgentChat.Voice,
+  ZAgentChat.VoiceConfigForm, Windows, ShellApi;
 
 type
   TConnState = (csUnknown, csOnline, csOffline);
@@ -34,7 +35,8 @@ type
     hkCopyAnswer, hkCopyCode, hkModelCenter, hkAgentChip, hkRetry,
     hkRegenerate, hkRetryBoot, hkNavChat, hkNavKnowledge, hkRagToggle, hkCommand,
     hkRagSearch, hkRagImport, hkRagDocDelete, hkRagSample, hkRagRefresh,
-    hkRagHit, hkCmdItem, hkCmdClose, hkNavSearch, hkSearchChip, hkSearchBadge);
+    hkRagHit, hkCmdItem, hkCmdClose, hkNavSearch, hkSearchChip, hkSearchBadge,
+    hkSpeakToggle, hkAsrToggle);
 
   TWorkMode = (wmChat, wmKnowledge);
 
@@ -103,6 +105,7 @@ type
     TimerAnim: TTimer;
     TimerToast: TTimer;
     TimerConnect: TTimer;
+    TimerVoice: TTimer;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure FormShow(Sender: TObject);
@@ -129,6 +132,7 @@ type
     procedure TimerAnimTimer(Sender: TObject);
     procedure TimerToastTimer(Sender: TObject);
     procedure TimerConnectTimer(Sender: TObject);
+    procedure TimerVoiceTimer(Sender: TObject);
   private
     { window events wired in code }
     procedure FormPaintEvt(Sender: TObject);
@@ -217,6 +221,7 @@ type
     FDemoEmpty: Boolean;
     FDemoKnowledge: Boolean;
     FDemoCommand: Boolean;
+    FDemoVoice: Boolean;
     FShotDone: Boolean;
     FNeedInitialRefresh: Boolean;
     { automation / runtime state }
@@ -269,6 +274,16 @@ type
     FSearchMsg: TChatMessage;
     FPrefill: string;
     FSearchNoExeHinted: Boolean;
+    { v3.4 Z Speech Studio bridge state }
+    FSpeakBtnRect: TRect;
+    FAsrBtnRect: TRect;
+    FVoiceSpeaker: TVoiceSpeaker;
+    FVoiceAsr: TVoiceAsrListener;
+    FSpeakBuffer: string;
+    FSpeakCodeFence: Boolean;
+    FAsrOnline: Boolean;
+    FAsrStateKnown: Boolean;
+    FAsrLastErr: string;
 
     { hit table }
     procedure ClearHits;
@@ -338,6 +353,16 @@ type
     function SearchHistoryHint: string;
     procedure DoOpenSearchConfig;
     procedure DoOpenZSearchForCurrent;
+    procedure DoOpenVoiceConfig;
+    procedure ApplyVoiceSettings;
+    procedure DoToggleSpeak;
+    procedure DoToggleAsr;
+    procedure StartAsrListener;
+    procedure StopAsrListener;
+    procedure PumpVoiceEvents;
+    procedure SpeakAssistantDelta(const ADelta: string);
+    procedure FlushSpeakBuffer(AFlush: Boolean);
+    procedure AppendAsrText(const AText: string);
     procedure DoRagSearch;
     procedure DoRagImport;
     procedure DoRagRefresh;
@@ -666,6 +691,53 @@ begin
   ACanvas.Pen.Style := psClear;
 end;
 
+procedure DrawMicGlyph(ACanvas: TCanvas; CX, CY: Integer; AColor: TColor);
+begin
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 1;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.Brush.Style := bsClear;
+  ACanvas.RoundRect(CX - 4, CY - 8, CX + 4, CY + 2, 6, 6);
+  ACanvas.MoveTo(CX - 7, CY - 1);
+  ACanvas.LineTo(CX - 7, CY + 2);
+  ACanvas.LineTo(CX - 4, CY + 6);
+  ACanvas.LineTo(CX + 4, CY + 6);
+  ACanvas.LineTo(CX + 7, CY + 2);
+  ACanvas.LineTo(CX + 7, CY - 1);
+  ACanvas.MoveTo(CX, CY + 6);
+  ACanvas.LineTo(CX, CY + 10);
+  ACanvas.MoveTo(CX - 4, CY + 10);
+  ACanvas.LineTo(CX + 4, CY + 10);
+  ACanvas.Pen.Style := psClear;
+end;
+
+procedure DrawSpeakerGlyph(ACanvas: TCanvas; CX, CY: Integer; AColor: TColor);
+var
+  Pts: array[0..5] of TPoint;
+begin
+  ACanvas.Pen.Style := psClear;
+  ACanvas.Brush.Style := bsSolid;
+  ACanvas.Brush.Color := AColor;
+  Pts[0].X := CX - 8; Pts[0].Y := CY - 2;
+  Pts[1].X := CX - 4; Pts[1].Y := CY - 2;
+  Pts[2].X := CX + 1; Pts[2].Y := CY - 7;
+  Pts[3].X := CX + 1; Pts[3].Y := CY + 7;
+  Pts[4].X := CX - 4; Pts[4].Y := CY + 2;
+  Pts[5].X := CX - 8; Pts[5].Y := CY + 2;
+  ACanvas.Polygon(Pts);
+  ACanvas.Pen.Style := psSolid;
+  ACanvas.Pen.Width := 1;
+  ACanvas.Pen.Color := AColor;
+  ACanvas.Brush.Style := bsClear;
+  ACanvas.MoveTo(CX + 4, CY - 3);
+  ACanvas.LineTo(CX + 6, CY);
+  ACanvas.LineTo(CX + 4, CY + 3);
+  ACanvas.MoveTo(CX + 7, CY - 6);
+  ACanvas.LineTo(CX + 9, CY);
+  ACanvas.LineTo(CX + 7, CY + 6);
+  ACanvas.Pen.Style := psClear;
+end;
+
 procedure DrawImageGlyph(ACanvas: TCanvas; X, Y: Integer; AColor: TColor);
 begin
   ACanvas.Pen.Style := psSolid;
@@ -739,7 +811,7 @@ end;
 
 function RailEmber(APal: TPalette): TColor;
 begin
-  Result := RGBToColor(255, 138, 91);
+  Result := RGBToColor(129, 140, 248); // Flux indigo 400 on midnight rail
 end;
 
 procedure DrawBrandGlyph(ACanvas: TCanvas; X, Y, ASize: Integer; APal: TPalette);
@@ -950,6 +1022,14 @@ begin
   FSearchMsg := nil;
   FPrefill := ExtractPrefillParam;
   FSearchNoExeHinted := False;
+  FSpeakBuffer := '';
+  FSpeakCodeFence := False;
+  FAsrOnline := False;
+  FAsrStateKnown := False;
+  FAsrLastErr := '';
+  FVoiceAsr := nil;
+  FVoiceSpeaker := TVoiceSpeaker.Create(FSettings.TtsURL, FSettings.TtsVoice,
+    FSettings.TtsEngine, FSettings.TtsSpeed);
   FCommandOpen := False;
   FCommandQuery := '';
   FCommandSel := 0;
@@ -968,6 +1048,7 @@ begin
   FDemoEmpty := FDemoMode and HasFlagParam('--demo-empty');
   FDemoKnowledge := FDemoMode and HasFlagParam('--demo-kb');
   FDemoCommand := FDemoMode and HasFlagParam('--demo-cmd');
+  FDemoVoice := FDemoMode and HasFlagParam('--demo-voice');
   if FDemoMode then
   begin
     FStickBottom := False;
@@ -1092,6 +1173,14 @@ begin
     FSearchJob.OnDone := nil;
     FSearchJob.RequestCancel;
   end;
+  if FVoiceAsr <> nil then
+  begin
+    FVoiceAsr.Terminate;
+    FVoiceAsr.WaitFor;
+    FreeAndNil(FVoiceAsr);
+  end;
+  if FVoiceSpeaker <> nil then
+    FreeAndNil(FVoiceSpeaker);
   ClearAttachments;
   FImages.Free;
   FFiles.Free;
@@ -1138,6 +1227,8 @@ begin
     ShowToast('已从 ZSearch Studio 带入当前需求，按 Enter 发送');
     FPrefill := '';
   end;
+  if (not FDemoMode) and FSettings.AsrAutoListen then
+    StartAsrListener;
 end;
 
 procedure TAgentChatForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
@@ -1271,6 +1362,8 @@ begin
 end;
 
 procedure TAgentChatForm.AppIdleEvt(Sender: TObject; var Done: Boolean);
+var
+  Dlg: TVoiceConfigForm;
 begin
   if FNeedInitialRefresh then
   begin
@@ -1294,7 +1387,23 @@ begin
     Sleep(120);
     Application.ProcessMessages;
     Update;
-    CaptureClient(FShotPath);
+    if FDemoVoice then
+    begin
+      Dlg := TVoiceConfigForm.Create(Self);
+      try
+        Dlg.LoadFromConfig(FSettings, FTheme);
+        Dlg.Left := Left + (Width - Dlg.Width) div 2;
+        Dlg.Top := Top + (Height - Dlg.Height) div 2;
+        Dlg.Show;
+        Application.ProcessMessages;
+        Dlg.SaveShot(FShotPath);
+        Dlg.Hide;
+      finally
+        Dlg.Free;
+      end;
+    end
+    else
+      CaptureClient(FShotPath);
     Close;
     Exit;
   end;
@@ -1444,6 +1553,13 @@ begin
   if FStreaming or (not FShowEntered) or FDemoMode or FBootRunning then
     Exit;
   RefreshModels(False);
+end;
+
+procedure TAgentChatForm.TimerVoiceTimer(Sender: TObject);
+begin
+  if not FInitialized then
+    Exit;
+  PumpVoiceEvents;
 end;
 
 { --------------------------------------------------------------------------- }
@@ -1741,6 +1857,8 @@ begin
   BtnTop := MemoTop + MemoH + 4;
   FAttachFileBtnRect := Rct(FComposerCard.Left + 18, BtnTop + 3, FComposerCard.Left + 18 + 118, BtnTop + 37);
   FAttachImageBtnRect := Rct(FAttachFileBtnRect.Right + 8, BtnTop + 3, FAttachFileBtnRect.Right + 8 + 82, BtnTop + 37);
+  FSpeakBtnRect := Rct(FAttachImageBtnRect.Right + 8, BtnTop + 3, FAttachImageBtnRect.Right + 8 + 76, BtnTop + 37);
+  FAsrBtnRect := Rct(FSpeakBtnRect.Right + 8, BtnTop + 3, FSpeakBtnRect.Right + 8 + 76, BtnTop + 37);
   FSendBtnRect := Rct(FComposerCard.Right - 18 - 38, BtnTop + 1, FComposerCard.Right - 18, BtnTop + 39);
   FNeedChatLayout := True;
 end;
@@ -2882,6 +3000,8 @@ begin
     hkNavChat: SwitchWorkMode(wmChat);
     hkNavKnowledge: SwitchWorkMode(wmKnowledge);
     hkNavSearch: DoOpenZSearchForCurrent;
+    hkSpeakToggle: DoToggleSpeak;
+    hkAsrToggle: DoToggleAsr;
     hkSearchChip:
       begin
         FSettings.SearchMode := SearchModeToStr(SearchNextMode(SearchModeFromStr(FSettings.SearchMode)));
@@ -3142,7 +3262,12 @@ begin
     DrawTextAt(Canvas, R.Left + 14, R.Top + 30,
       EllipsizeToWidth(Canvas, Sub, R.Right - R.Left - 28, 8.2, False), P.TextSub, 8.2);
     if FRagStatusLoaded and FRagStatus.Reachable and FRagStatus.Enabled then
-      Sub := '知识库 · ' + RagStatusSummary(FRagStatus)
+    begin
+      if FRagStatus.McpConnected and (FRagStatus.McpToolCount > 0) then
+        Sub := '工具 ' + IntToStr(FRagStatus.McpToolCount) + ' 个 · ' + RagStatusSummary(FRagStatus)
+      else
+        Sub := '知识库 · ' + RagStatusSummary(FRagStatus);
+    end
     else if FRagStatusLoaded and FRagStatus.Reachable then
       Sub := '知识库 · 未启用'
     else
@@ -4331,8 +4456,36 @@ begin
   DrawTextAt(Canvas, R.Left + 36, R.Top + 9, '图片', P.Text, 9);
   AddHit(hkAttachImage, R, -1);
 
+  R := FSpeakBtnRect;
+  FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 10,
+    PickColor(FSettings.TtsAutoSpeak, P.AccentSoft,
+      PickColor(IsHover(hkSpeakToggle, -1), P.CardHover, P.Bg)));
+  StrokeRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 10,
+    PickColor(FSettings.TtsAutoSpeak, P.Accent, P.ChipBorder));
+  DrawSpeakerGlyph(Canvas, R.Left + 15, R.Top + 16,
+    PickColor(FSettings.TtsAutoSpeak, P.AccentInk, P.TextSub));
+  DrawTextAt(Canvas, R.Left + 27, R.Top + 9, '播报',
+    PickColor(FSettings.TtsAutoSpeak, P.AccentInk, P.Text), 9, FSettings.TtsAutoSpeak);
+  if FSettings.TtsAutoSpeak then
+    FillCircle(Canvas, R.Right - 9, R.Top + 10, 8, P.Accent);
+  AddHit(hkSpeakToggle, R, -1);
+
+  R := FAsrBtnRect;
+  FillRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 10,
+    PickColor(FVoiceAsr <> nil, P.AccentSoft,
+      PickColor(IsHover(hkAsrToggle, -1), P.CardHover, P.Bg)));
+  StrokeRoundRect(Canvas, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, 10,
+    PickColor(FVoiceAsr <> nil, P.Accent, P.ChipBorder));
+  DrawMicGlyph(Canvas, R.Left + 15, R.Top + 15,
+    PickColor(FVoiceAsr <> nil, P.AccentInk, P.TextSub));
+  DrawTextAt(Canvas, R.Left + 27, R.Top + 9, '听写',
+    PickColor(FVoiceAsr <> nil, P.AccentInk, P.Text), 9, FVoiceAsr <> nil);
+  if FVoiceAsr <> nil then
+    FillCircle(Canvas, R.Right - 9, R.Top + 10, 8, PickColor(FAsrOnline, P.Ok, P.Warn));
+  AddHit(hkAsrToggle, R, -1);
+
   // shortcut hint between toolbar and send button
-  TX := FAttachImageBtnRect.Right + 16;
+  TX := FAsrBtnRect.Right + 16;
   HintTxt := 'Enter 发送 · Shift+Enter 换行';
   if FFiles.Count > 0 then
     HintTxt := '已附 ' + IntToStr(FFiles.Count) + ' 个文件 · ' + HintTxt;
@@ -4845,7 +4998,7 @@ end;
 procedure TAgentChatForm.DrawCommandPalette(W, H: Integer);
 var
   P: TPalette;
-  PanelW, PanelH, PanelX, PanelY, I, RowY, MaxRows, SW: Integer;
+  PanelW, PanelH, PanelX, PanelY, I, RowY, MaxRows, SW, TopIdx: Integer;
   R, RowR, IR: TRect;
   Txt, Sub: string;
   Selected: Boolean;
@@ -4885,7 +5038,14 @@ begin
   Canvas.Pen.Style := psClear;
 
   RowY := PanelY + 62;
-  for I := 0 to MaxRows - 1 do
+  TopIdx := 0;
+  if FCommandSel >= MaxRows then
+    TopIdx := FCommandSel - MaxRows + 1;
+  if TopIdx > Length(FCommandItems) - MaxRows then
+    TopIdx := Length(FCommandItems) - MaxRows;
+  if TopIdx < 0 then
+    TopIdx := 0;
+  for I := TopIdx to TopIdx + MaxRows - 1 do
   begin
     if I >= Length(FCommandItems) then
       Break;
@@ -5504,6 +5664,10 @@ begin
   FStreamMsg.SearchNote := SearchNote;
   FStreamMsg.SearchQuery := SearchQuery;
   FStreaming := True;
+  FSpeakBuffer := '';
+  FSpeakCodeFence := False;
+  if FVoiceSpeaker <> nil then
+    FVoiceSpeaker.StopAll;
   FModelMenuOpen := False;
   FStickBottom := True;
   FUnseenAway := False;
@@ -5586,6 +5750,9 @@ begin
       ShowToast('正在检索知识库，请稍候…');
     Exit;
   end;
+  FSpeakBuffer := '';
+  if FVoiceSpeaker <> nil then
+    FVoiceSpeaker.StopAll;
   FRequest.RequestCancel;
   ShowToast('正在停止生成…');
 end;
@@ -5603,12 +5770,24 @@ begin
     TimerAnim.Enabled := True;
     Invalidate;
   end;
+  SpeakAssistantDelta(ADelta);
 end;
 
 procedure TAgentChatForm.HandleRequestDone(const AFullText, AError: string; ACancelled: Boolean);
 begin
   FStreaming := False;
   FRequest := nil;
+  if FSettings.TtsAutoSpeak then
+  begin
+    if ACancelled or (AError <> '') then
+    begin
+      FSpeakBuffer := '';
+      if FVoiceSpeaker <> nil then
+        FVoiceSpeaker.StopAll;
+    end
+    else
+      FlushSpeakBuffer(True);
+  end;
   if FStreamMsg <> nil then
   begin
     if ACancelled then
@@ -5819,6 +5998,7 @@ begin
       Dlg.SaveToSettings(FSettings);
       FSettings.Save(SettingsFile);
       FSearchExePath := LocateZSearchExe(FSettings.SearchExe);
+      ApplyVoiceSettings;
       if FSettings.Theme = 'dark' then
         FTheme := tkDark
       else
@@ -6537,6 +6717,206 @@ begin
     ShowToast('无法启动 ZSearch Studio');
 end;
 
+procedure TAgentChatForm.ApplyVoiceSettings;
+var
+  WasListening: Boolean;
+begin
+  if FVoiceSpeaker <> nil then
+  begin
+    FVoiceSpeaker.Configure(FSettings.TtsURL, FSettings.TtsVoice,
+      FSettings.TtsEngine, FSettings.TtsSpeed);
+    if not FSettings.TtsAutoSpeak then
+      FVoiceSpeaker.StopAll;
+  end;
+  WasListening := FVoiceAsr <> nil;
+  if WasListening then
+    StopAsrListener;
+  if (not FDemoMode) and (FSettings.AsrAutoListen or WasListening) then
+  begin
+    if FSettings.AsrAutoListen then
+      StartAsrListener;
+  end;
+  Invalidate;
+end;
+
+procedure TAgentChatForm.DoOpenVoiceConfig;
+var
+  Dlg: TVoiceConfigForm;
+begin
+  Dlg := TVoiceConfigForm.Create(Self);
+  try
+    Dlg.LoadFromConfig(FSettings, FTheme);
+    if Dlg.ShowModal = mrOk then
+    begin
+      FSettings.Save(SettingsFile);
+      ApplyVoiceSettings;
+      ShowToast('语音联动设置已保存');
+      Invalidate;
+    end;
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TAgentChatForm.DoToggleSpeak;
+begin
+  FSettings.TtsAutoSpeak := not FSettings.TtsAutoSpeak;
+  FSettings.Save(SettingsFile);
+  if FVoiceSpeaker <> nil then
+  begin
+    FVoiceSpeaker.Configure(FSettings.TtsURL, FSettings.TtsVoice,
+      FSettings.TtsEngine, FSettings.TtsSpeed);
+    if not FSettings.TtsAutoSpeak then
+      FVoiceSpeaker.StopAll;
+  end;
+  if FSettings.TtsAutoSpeak then
+    ShowToast('语音播报已开启：' + FSettings.TtsVoice + '（边生成边按句播报）')
+  else
+    ShowToast('语音播报已关闭');
+  Invalidate;
+end;
+
+procedure TAgentChatForm.StartAsrListener;
+begin
+  if FVoiceAsr <> nil then
+    Exit;
+  FAsrOnline := False;
+  FAsrStateKnown := False;
+  FAsrLastErr := '';
+  FVoiceAsr := TVoiceAsrListener.Create(FSettings.AsrURL, FSettings.AsrTarget);
+  Invalidate;
+end;
+
+procedure TAgentChatForm.StopAsrListener;
+begin
+  if FVoiceAsr <> nil then
+  begin
+    FVoiceAsr.Terminate;
+    FVoiceAsr.WaitFor;
+    FreeAndNil(FVoiceAsr);
+  end;
+  FAsrOnline := False;
+  FAsrStateKnown := False;
+  FAsrLastErr := '';
+  Invalidate;
+end;
+
+procedure TAgentChatForm.DoToggleAsr;
+begin
+  if FVoiceAsr <> nil then
+  begin
+    StopAsrListener;
+    FSettings.AsrAutoListen := False;
+    FSettings.Save(SettingsFile);
+    ShowToast('语音听写已关闭');
+  end
+  else
+  begin
+    FSettings.AsrAutoListen := True;
+    FSettings.Save(SettingsFile);
+    StartAsrListener;
+    ShowToast('语音听写已开启，正在连接 zASR-Studio…');
+  end;
+  Invalidate;
+end;
+
+procedure TAgentChatForm.AppendAsrText(const AText: string);
+var
+  T, Cur: string;
+begin
+  T := Trim(AText);
+  if T = '' then
+    Exit;
+  if FWorkMode <> wmChat then
+    SwitchWorkMode(wmChat);
+  Cur := MemoInput.Text;
+  if (Cur <> '') and (not (Cur[Length(Cur)] in [' ', #9, #10, #13])) then
+    Cur := Cur + ' ';
+  MemoInput.Text := Cur + T;
+  MemoInput.SelStart := Length(MemoInput.Text);
+  MemoInput.SelLength := 0;
+  UpdatePlaceholder;
+  UpdateComposerLayout;
+  FNeedChatLayout := True;
+  Invalidate;
+  if MemoInput.CanFocus then
+    MemoInput.SetFocus;
+  ShowToast('语音已填入：' + Copy(T, 1, 34));
+end;
+
+procedure TAgentChatForm.SpeakAssistantDelta(const ADelta: string);
+var
+  Speakable: string;
+  Parts: TStringArray;
+  I: Integer;
+  Cleaned: string;
+begin
+  if (not FSettings.TtsAutoSpeak) or (FVoiceSpeaker = nil) or (ADelta = '') then
+    Exit;
+  Speakable := VoiceFilterStreamCode(FSpeakCodeFence, ADelta);
+  if Speakable = '' then
+    Exit;
+  FSpeakBuffer := FSpeakBuffer + Speakable;
+  Parts := VoiceExtractSentences(FSpeakBuffer, False);
+  for I := 0 to High(Parts) do
+  begin
+    Cleaned := VoiceTextForSpeech(Parts[I]);
+    if Cleaned <> '' then
+      FVoiceSpeaker.Enqueue(Cleaned);
+  end;
+end;
+
+procedure TAgentChatForm.FlushSpeakBuffer(AFlush: Boolean);
+var
+  Parts: TStringArray;
+  I: Integer;
+  Cleaned: string;
+begin
+  if (FVoiceSpeaker = nil) or (FSpeakBuffer = '') then
+    Exit;
+  Parts := VoiceExtractSentences(FSpeakBuffer, AFlush);
+  for I := 0 to High(Parts) do
+  begin
+    Cleaned := VoiceTextForSpeech(Parts[I]);
+    if Cleaned <> '' then
+      FVoiceSpeaker.Enqueue(Cleaned);
+  end;
+end;
+
+procedure TAgentChatForm.PumpVoiceEvents;
+var
+  Err: string;
+  Online: Boolean;
+  Texts: TStringArray;
+  I: Integer;
+begin
+  if FVoiceSpeaker <> nil then
+  begin
+    while FVoiceSpeaker.TakeError(Err) do
+      ShowToast('语音播报不可用：' + Copy(Err, 1, 52) + ' · 请在“设置 → 语音联动…”检查 zTTS-Studio');
+  end;
+  if FVoiceAsr <> nil then
+  begin
+    if FVoiceAsr.TakeState(Online, Err) then
+    begin
+      if (not FAsrStateKnown) or (FAsrOnline <> Online) then
+      begin
+        FAsrStateKnown := True;
+        FAsrOnline := Online;
+        if Online then
+          ShowToast('zASR-Studio 已连接，听写结果会自动填入输入框')
+        else
+          ShowToast('语音听写未连接：' + Copy(Err, 1, 48) + ' · 请在“设置 → 语音联动…”检查');
+        Invalidate;
+      end;
+      FAsrLastErr := Err;
+    end;
+    Texts := FVoiceAsr.DrainTexts;
+    for I := 0 to High(Texts) do
+      AppendAsrText(Texts[I]);
+  end;
+end;
+
 procedure TAgentChatForm.StartNextRagIngest;
 var
   Path: string;
@@ -6889,6 +7269,7 @@ begin
     AddCmd(9, 0, '刷新知识库状态', '重新读取文档列表、索引统计与转换器', '');
   AddCmd(11, 0, 'ZSearch 联动设置…', '联网搜索模式、指定引擎与 ZSearch Studio 路径', '');
   AddCmd(12, 0, '打开 ZSearch Studio', '把当前输入带入独立搜索器继续探索', '');
+  AddCmd(13, 0, '语音联动设置…', 'zTTS-Studio 播报与 zASR-Studio 听写地址、音色和开关', '');
 
   // matching sessions are appended after the static commands
   AddedSessions := 0;
@@ -6962,6 +7343,7 @@ begin
     10: DoSelectSession(E.Index);
     11: DoOpenSearchConfig;
     12: DoOpenZSearchForCurrent;
+    13: DoOpenVoiceConfig;
   end;
 end;
 

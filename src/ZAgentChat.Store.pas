@@ -48,6 +48,15 @@ type
     SearchExe: string;           // optional explicit zsearch.exe path
     SearchEngines: string;       // optional csv override, empty = planner decides
     SearchTimeoutSec: Integer;   // overall budget for one search job
+    { --- Z Speech Studio bridge (Z-AgentChat 3.4) --- }
+    TtsURL: string;              // zTTS-Studio base URL
+    TtsVoice: string;            // voice id (sapi:* or clone_*)
+    TtsEngine: string;           // 'auto' | 'sapi' | 'voxcpm2'
+    TtsSpeed: Double;            // speech rate, 1.0 normal
+    TtsAutoSpeak: Boolean;       // stream assistant replies to zTTS-Studio
+    AsrURL: string;              // zASR-Studio base URL
+    AsrTarget: string;           // focus target id (agentchat)
+    AsrAutoListen: Boolean;      // start listening on app launch
     constructor Create;
     procedure Load(const AFile: string);
     procedure Save(const AFile: string);
@@ -142,6 +151,14 @@ begin
   SearchExe := '';
   SearchEngines := '';
   SearchTimeoutSec := 60;
+  TtsURL := 'http://127.0.0.1:8780';
+  TtsVoice := 'sapi:microsoft_kangkang';
+  TtsEngine := 'auto';
+  TtsSpeed := 1.05;
+  TtsAutoSpeak := False;
+  AsrURL := 'http://127.0.0.1:8781';
+  AsrTarget := 'agentchat';
+  AsrAutoListen := False;
 end;
 
 function UnescapeSetting(const S: string): string;
@@ -201,7 +218,8 @@ procedure TAppSettings.Load(const AFile: string);
 var
   Lines: TStringList;
   I, N, P: Integer;
-  Line, Key, Val: string;
+  D: Double;
+  Line, Key, Val, SpeedText: string;
 begin
   if not FileExists(AFile) then
     Exit;
@@ -314,7 +332,46 @@ begin
         N := StrToIntDef(Trim(Val), SearchTimeoutSec);
         if (N >= 15) and (N <= 300) then
           SearchTimeoutSec := N;
-      end;
+      end
+      else if Key = 'tts_url' then
+      begin
+        if Trim(Val) <> '' then
+          TtsURL := Trim(Val);
+      end
+      else if Key = 'tts_voice' then
+      begin
+        if Trim(Val) <> '' then
+          TtsVoice := Trim(Val);
+      end
+      else if Key = 'tts_engine' then
+      begin
+        Val := LowerCase(Trim(Val));
+        if (Val = 'auto') or (Val = 'sapi') or (Val = 'voxcpm2') then
+          TtsEngine := Val;
+      end
+      else if Key = 'tts_speed' then
+      begin
+        try
+          D := StrToFloat(Trim(Val), DefaultFormatSettings);
+          if (D >= 0.5) and (D <= 2.0) then
+            TtsSpeed := D;
+        except
+        end;
+      end
+      else if Key = 'tts_auto_speak' then
+        TtsAutoSpeak := Trim(Val) <> '0'
+      else if Key = 'asr_url' then
+      begin
+        if Trim(Val) <> '' then
+          AsrURL := Trim(Val);
+      end
+      else if Key = 'asr_target' then
+      begin
+        if Trim(Val) <> '' then
+          AsrTarget := Trim(Val);
+      end
+      else if Key = 'asr_auto_listen' then
+        AsrAutoListen := Trim(Val) <> '0';
     end;
   finally
     Lines.Free;
@@ -341,6 +398,7 @@ end;
 procedure TAppSettings.Save(const AFile: string);
 var
   Lines: TStringList;
+  SpeedText: string;
 begin
   EnsureDataDirs;
   Lines := TStringList.Create;
@@ -372,6 +430,15 @@ begin
     Lines.Add('zsearch_exe=' + EscapeSetting(Trim(SearchExe)));
     Lines.Add('zsearch_engines=' + EscapeSetting(Trim(SearchEngines)));
     Lines.Add('zsearch_timeout=' + IntToStr(SearchTimeoutSec));
+    Lines.Add('tts_url=' + EscapeSetting(Trim(TtsURL)));
+    Lines.Add('tts_voice=' + EscapeSetting(Trim(TtsVoice)));
+    Lines.Add('tts_engine=' + EscapeSetting(Trim(TtsEngine)));
+    SpeedText := StringReplace(FormatFloat('0.###', TtsSpeed), ',', '.', [rfReplaceAll]);
+    Lines.Add('tts_speed=' + SpeedText);
+    Lines.Add('tts_auto_speak=' + BoolToSetting(TtsAutoSpeak));
+    Lines.Add('asr_url=' + EscapeSetting(Trim(AsrURL)));
+    Lines.Add('asr_target=' + EscapeSetting(Trim(AsrTarget)));
+    Lines.Add('asr_auto_listen=' + BoolToSetting(AsrAutoListen));
     Lines.SaveToFile(AFile);
   finally
     Lines.Free;
