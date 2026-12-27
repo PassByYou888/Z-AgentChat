@@ -27,7 +27,7 @@ $iss = Join-Path $RepoRoot 'installer\ZAgentChat.iss'
 & $Iscc "/DStageDir=$stage" "/DOutputDir=$OutDir" $iss
 if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
 
-$setup = Join-Path $OutDir 'ZAgentChat-Setup-3.4.1.exe'
+$setup = Join-Path $OutDir 'ZAgentChat-Setup-3.4.2.exe'
 if (-not (Test-Path -LiteralPath $setup)) { throw "installer not produced: $setup" }
 Get-Item -LiteralPath $setup | Select-Object FullName, Length, LastWriteTime | Format-List
 
@@ -38,7 +38,7 @@ if ($PortableZip) {
   Copy-Item -Path (Join-Path $stage '*') -Destination $portableRoot -Recurse -Force
   New-Item -ItemType Directory -Path (Join-Path $portableRoot 'src') -Force | Out-Null
   Copy-Item -Path (Join-Path $RepoRoot 'src\*') -Destination (Join-Path $portableRoot 'src') -Recurse -Force
-  $zip = Join-Path $OutDir 'zagentchat-win64-v3.4.1-portable.zip'
+  $zip = Join-Path $OutDir 'zagentchat-win64-v3.4.2-portable.zip'
   if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
   Compress-Archive -Path (Join-Path $portableRoot '*') -DestinationPath $zip -CompressionLevel Optimal
   Get-Item -LiteralPath $zip | Select-Object FullName, Length, LastWriteTime | Format-List

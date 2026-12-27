@@ -2,7 +2,12 @@
 
 Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：用 **Lazarus + Free Pascal（LCL）** 编写，安装后点开即自动启动内置的 **Z-AgentHub 智能体运行时、本地 RAG 知识库与本地模型推理服务**，不需要用户手动配置环境、命令行或模型路径；日常对话、拖入代码文件/粘贴截图、图片识别、智能体工具调用与本地知识检索都能在同一个原生窗口里完成。
 
-- 版本：**3.4.1**（Z Speech Studio 语音联动 + 本地 Studio 自动发现/拉起 + 统一 Flux Workbench 配色 + 知识库 RAG 工作区 + ZSearch Studio / 本机 zWiki-LF 自动发现联动）
+- 版本：**3.4.2**（内置网关预置 zTTS/zASR 语音 MCP + Z Speech Studio 语音联动 + 本地 Studio 自动发现/拉起 + 统一 Flux Workbench 配色 + 知识库 RAG 工作区 + ZSearch Studio / 本机 zWiki-LF 自动发现联动）
+
+## v3.4.2 更新重点
+
+- **内置网关预置语音 MCP**：`runtime_files/z_agenthub.json` 新增可移植的 `ztts` / `zasr` stdio MCP 配置（`${ZTTS_PYTHON}` / `${ZASR_PYTHON}` 与 `${ZTTS_STUDIO_HOME}` / `${ZASR_STUDIO_HOME}` 占位符）。Chat 启动内置 Z-AgentHub 网关时自动注入已发现的 Studio 目录与 Python 解释器，即使不依赖外部 19100 网关，自启网关也能直接向模型暴露 12 个语音工具（TTS 4 + ASR 8）。
+- **Z-AgentHub stdio MCP 环境变量展开**：stdio MCP 配置的 command、args、env 值与 cwd 均支持 `env:VAR`、`${VAR}`、`%VAR%` 三种占位符；占位符展开为空时返回结构化错误，cwd 为空时不再触发 Windows 路径错误。
 
 ## v3.4.1 更新重点
 
@@ -92,7 +97,7 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：
 
 ## 安装与使用（Windows x64）
 
-1. 从发布页下载安装包 `ZAgentChat-Setup-3.4.1.exe`（GitHub Releases、Gitee Releases 或 zpascal.net 运营站项目页），双击按向导安装；默认安装到当前用户目录 `%LOCALAPPDATA%\Programs\Z-AgentChat`，无需管理员权限。向导可选择完整安装（含 ZSearch 搜索组件）、仅 Chat 或自定义组件。
+1. 从发布页下载安装包 `ZAgentChat-Setup-3.4.2.exe`（GitHub Releases、Gitee Releases 或 zpascal.net 运营站项目页），双击按向导安装；默认安装到当前用户目录 `%LOCALAPPDATA%\Programs\Z-AgentChat`，无需管理员权限。向导可选择完整安装（含 ZSearch 搜索组件）、仅 Chat 或自定义组件。
 2. 安装向导结束后取消或勾选“立即启动 Z-AgentChat”，程序会自动完成运行时与默认模型准备（首次下载约 610 MB，取决于网速；之后启动仅需数秒）。
 3. 在输入框直接提问，`Enter` 发送、`Shift+Enter` 换行；拖入代码/配置文件或 `Ctrl+V` 粘贴截图，附件会显示在输入框上方；需要识图时切换到带“识图”标记的模型（如 Qwen3-VL 4B）。左侧 Rail 切到“知识库”可导入文档并检索；`Ctrl K` 打开命令面板。
 4. 想用云端大模型：打开“设置”，填入 DeepSeek 或 OpenAI 的 API Key（可选模型名与接口地址），保存后自动重启网关，在顶栏模型胶囊里选择对应模型即可。
@@ -238,7 +243,7 @@ cd src; lazbuild --bm=Release zagentchat.lpi
 pwsh -File tools\stage_runtime.ps1
 # 2. 调用 Inno Setup 7 生成单文件安装程序到 Temp\release，同时可选生成便携 zip
 pwsh -File tools\build_installer.ps1 -Iscc "ISCC.exe" -PortableZip
-# 产物：Temp\release\ZAgentChat-Setup-3.4.1.exe
+# 产物：Temp\release\ZAgentChat-Setup-3.4.2.exe
 #       Temp\release\zagentchat-win64-v3.2.0-portable.zip
 ```
 

@@ -2,12 +2,17 @@
 
 Z-AgentChat is a **ready-to-use desktop AI chat and knowledge workbench** written in **Lazarus + Free Pascal (LCL)**. After installation, launching the app automatically starts a bundled **Z-AgentHub agent runtime, local RAG knowledge base and local model server** — no manual environment setup, command line, or model path configuration is needed. Everyday chat, drag-and-drop code files, pasted screenshots, image understanding, agent tool calling and local knowledge retrieval all happen in one native window.
 
-- Version: **3.4.1** (Z Speech Studio voice bridge + local Studio auto-discovery and launch + Flux Workbench palette + RAG workspace + ZSearch Studio / local zWiki-LF auto-discovery)
+- Version: **3.4.2** (bundled gateway voice MCP presets + Z Speech Studio voice bridge + local Studio auto-discovery and launch + Flux Workbench palette + RAG workspace + ZSearch Studio / local zWiki-LF auto-discovery)
 - Language / framework: Object Pascal (Lazarus / FPC 3.2.2, LCL)
 - UI: paired `.lfm` forms + `.pas` code; native controls with a double-buffered GDI custom-drawn main window
 - Backend: bundled Z-AgentHub relay (OpenAI-compatible `/v1/models`, `/v1/chat/completions`), MCP agent tool loop and local RAG retrieval (`/v1/rag/status`, `/v1/rag/search`)
 - Storage: local JSON / INI files only, no database, no telemetry
 - License: MIT (see `LICENSE`)
+
+## What's new in 3.4.2
+
+- **Bundled gateway voice MCP presets**: `runtime_files/z_agenthub.json` now ships portable `ztts` / `zasr` stdio MCP entries (`${ZTTS_PYTHON}` / `${ZASR_PYTHON}` and `${ZTTS_STUDIO_HOME}` / `${ZASR_STUDIO_HOME}` placeholders). When Z-AgentChat starts its bundled Z-AgentHub gateway, it injects the discovered Studio directories and Python interpreters, so the self-started gateway exposes all 12 voice tools (4 TTS + 8 ASR) without relying on the external 19100 gateway.
+- **Z-AgentHub stdio MCP environment expansion**: stdio MCP command, args, env values and cwd now expand `env:VAR`, `${VAR}` and `%VAR%` placeholders; an empty expanded command returns a structured error, and an empty cwd no longer triggers a Windows path error.
 
 ## What's new in 3.4.1
 

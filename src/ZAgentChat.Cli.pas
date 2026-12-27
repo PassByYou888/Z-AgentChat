@@ -28,7 +28,7 @@ uses
   ZAgentChat.Voice;
 
 const
-  AppVersion = '3.4.1';
+  AppVersion = '3.4.2';
   TinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 

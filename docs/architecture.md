@@ -47,7 +47,7 @@
    - 若 `UseExternalLocal` 为真且外部本地地址可达，直接使用；
    - 否则检测 `llama_port`（默认 18080）：已在运行则复用；未运行则按 `LocalModelFile` → 默认目录模型 → 首个本地模型。若无本地模型且 `AutoDownloadModel` 为真且未配置任何云端 Key，则先下载默认 `qwen3-0.6b`；
    - 生成 `run_llama.cmd` 并以隐藏 `cmd.exe /S /C` 启动 `llama-server.exe`（参数 `-m --mmproj --host 127.0.0.1 --port 18080 -c 8192 --alias <alias> --jinja -np 1`），轮询 `/v1/models` 直到就绪（最多 180 秒）。
-4. 启动内置网关：生成 `run_relay.cmd`（`chcp 65001`、UTF-8、环境变量传入 `Z_AGENTHUB_BACKEND_URL` 与已配置的云端 Key/模型），执行 `python.exe -X utf8 relay_server.py --hub-config z_agenthub.json --providers <local[,deepseek][,openai]> --default-provider local --host 127.0.0.1 --port <网关端口> --mcp auto`，轮询网关就绪（最多 45 秒）。
+4. 启动内置网关：生成 `run_relay.cmd`（`chcp 65001`、UTF-8、环境变量传入 `Z_AGENTHUB_BACKEND_URL`、已配置的云端 Key/模型，以及已发现的 `ZTTS_STUDIO_HOME` / `ZTTS_PYTHON` / `ZASR_STUDIO_HOME` / `ZASR_PYTHON`），执行 `python.exe -X utf8 relay_server.py --hub-config z_agenthub.json --providers <local[,deepseek][,openai]> --default-provider local --host 127.0.0.1 --port <网关端口> --mcp auto`，轮询网关就绪（最多 45 秒）。
 5. 任一阶段失败会读取日志尾部并上报 `ssError`，主界面提示原因。
 6. 进度通过 `Synchronize` 回调 `HandleBootstrapNotify` 更新空状态进度卡片与侧栏进度条。
 
