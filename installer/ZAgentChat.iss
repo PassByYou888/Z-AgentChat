@@ -8,7 +8,7 @@
 #endif
 
 #define MyAppName "Z-AgentChat"
-#define MyAppVersion "3.3.0"
+#define MyAppVersion "3.4.1"
 #define MyAppPublisher "PassByYou888"
 #define MyAppURL "https://zpascal.net/project.html?id=z-agentchat"
 #define MyAppExeName "zagentchat.exe"
@@ -45,7 +45,7 @@ SetupLogging=yes
 UsePreviousAppDir=yes
 UsePreviousGroup=yes
 UsePreviousTasks=yes
-AppComments=基于 Z-AgentHub 智能体与本地 RAG 知识库运行的桌面 AI 对话工具，内置运行时；可选安装 ZSearch Studio 独立搜索组件，未安装时自动降级为纯文字对话
+AppComments=基于 Z-AgentHub 智能体与本地 RAG 知识库运行的桌面 AI 对话工具，内置运行时；支持 Z Speech Studio 语音联动（zTTS-Studio 流式播报 / zASR-Studio 听写）；可选安装 ZSearch Studio 独立搜索组件，未安装时自动降级为纯文字对话
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

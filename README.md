@@ -92,7 +92,7 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：
 
 ## 安装与使用（Windows x64）
 
-1. 从发布页下载安装包 `ZAgentChat-Setup-3.3.0.exe`（GitHub Releases、Gitee Releases 或 zpascal.net 运营站项目页），双击按向导安装；默认安装到当前用户目录 `%LOCALAPPDATA%\Programs\Z-AgentChat`，无需管理员权限。向导可选择完整安装（含 ZSearch 搜索组件）、仅 Chat 或自定义组件。
+1. 从发布页下载安装包 `ZAgentChat-Setup-3.4.1.exe`（GitHub Releases、Gitee Releases 或 zpascal.net 运营站项目页），双击按向导安装；默认安装到当前用户目录 `%LOCALAPPDATA%\Programs\Z-AgentChat`，无需管理员权限。向导可选择完整安装（含 ZSearch 搜索组件）、仅 Chat 或自定义组件。
 2. 安装向导结束后取消或勾选“立即启动 Z-AgentChat”，程序会自动完成运行时与默认模型准备（首次下载约 610 MB，取决于网速；之后启动仅需数秒）。
 3. 在输入框直接提问，`Enter` 发送、`Shift+Enter` 换行；拖入代码/配置文件或 `Ctrl+V` 粘贴截图，附件会显示在输入框上方；需要识图时切换到带“识图”标记的模型（如 Qwen3-VL 4B）。左侧 Rail 切到“知识库”可导入文档并检索；`Ctrl K` 打开命令面板。
 4. 想用云端大模型：打开“设置”，填入 DeepSeek 或 OpenAI 的 API Key（可选模型名与接口地址），保存后自动重启网关，在顶栏模型胶囊里选择对应模型即可。
@@ -238,7 +238,7 @@ cd src; lazbuild --bm=Release zagentchat.lpi
 pwsh -File tools\stage_runtime.ps1
 # 2. 调用 Inno Setup 7 生成单文件安装程序到 Temp\release，同时可选生成便携 zip
 pwsh -File tools\build_installer.ps1 -Iscc "ISCC.exe" -PortableZip
-# 产物：Temp\release\ZAgentChat-Setup-3.3.0.exe
+# 产物：Temp\release\ZAgentChat-Setup-3.4.1.exe
 #       Temp\release\zagentchat-win64-v3.2.0-portable.zip
 ```
 
