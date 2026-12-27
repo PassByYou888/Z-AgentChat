@@ -2,12 +2,17 @@
 
 Z-AgentChat is a **ready-to-use desktop AI chat and knowledge workbench** written in **Lazarus + Free Pascal (LCL)**. After installation, launching the app automatically starts a bundled **Z-AgentHub agent runtime, local RAG knowledge base and local model server** — no manual environment setup, command line, or model path configuration is needed. Everyday chat, drag-and-drop code files, pasted screenshots, image understanding, agent tool calling and local knowledge retrieval all happen in one native window.
 
-- Version: **3.4.0** (Flux Workbench palette + Z Speech Studio voice bridge: zTTS-Studio streaming speech and zASR-Studio dictation handoff + RAG workspace + ZSearch Studio / local zWiki-LF auto-discovery)
+- Version: **3.4.1** (Z Speech Studio voice bridge + local Studio auto-discovery and launch + Flux Workbench palette + RAG workspace + ZSearch Studio / local zWiki-LF auto-discovery)
 - Language / framework: Object Pascal (Lazarus / FPC 3.2.2, LCL)
 - UI: paired `.lfm` forms + `.pas` code; native controls with a double-buffered GDI custom-drawn main window
 - Backend: bundled Z-AgentHub relay (OpenAI-compatible `/v1/models`, `/v1/chat/completions`), MCP agent tool loop and local RAG retrieval (`/v1/rag/status`, `/v1/rag/search`)
 - Storage: local JSON / INI files only, no database, no telemetry
 - License: MIT (see `LICENSE`)
+
+## What's new in 3.4.1
+
+- **Local Studio auto-discovery and launch**: enabling the speaker or microphone chip, or clicking Open Studio in the voice settings dialog, now probes the configured local endpoint and, if it is down, locates zTTS-Studio / zASR-Studio on this machine (environment variables `ZTTS_STUDIO_HOME` / `ZASR_STUDIO_HOME`, sibling `ztts\` / `zasr\` folders, or repository sibling folders), picks a Python interpreter with FastAPI installed (`ZTTS_PYTHON` / `ZASR_PYTHON`, Studio venv, or PATH), launches `--serve --host 127.0.0.1 --port 8780/8781` hidden, waits for health, then continues with a clear status message. When no local Studio is found, the app explains how to start it manually or set the environment variables.
+- **Self-healing diagnostics**: `--voice-test` now auto-starts a local Studio when the initial probe fails, then continues voice-list, playback and dictation capture checks; `--smoke` grows to **128** offline checks (including env-based local Studio discovery).
 
 ## What's new in 3.4
 
@@ -21,7 +26,7 @@ Z-AgentChat is a **ready-to-use desktop AI chat and knowledge workbench** writte
 - **Selectable installer components**: `ZAgentChat-Setup-3.2.0.exe` offers Full (Chat + optional ZSearch Studio), Lite (Chat only; auto-discovers an installed ZSearch) and Custom setups. ZSearch Studio remains a standalone product with its own installer.
 - **Auto-discovery with text-only fallback**: at startup and before search, Z-AgentChat probes for ZSearch Studio (sibling `zsearch\app\zsearch.exe`, `ZSEARCH_EXE`, uninstall registry). If found it enables deep web search; if not it falls back cleanly to text chat.
 - **Unified experience with ZSearch Studio 1.4**: shared Ember & Slate visual language, dedicated brand icons and matching installers; when ZSearch runs in rule-only mode, Z-AgentChat explains that AI search is unavailable instead of fabricating sources.
-- **Retained capabilities**: Auto/Always/Off web-search modes, `--search-probe` diagnostics and 127 offline `--smoke` checks.
+- **Retained capabilities**: Auto/Always/Off web-search modes, `--search-probe` diagnostics and 128 offline `--smoke` checks.
 
 ## What's new in 3.0
 
@@ -56,7 +61,7 @@ Z-AgentChat is a **ready-to-use desktop AI chat and knowledge workbench** writte
 - **Light / dark themes**: Ember & Slate semantic palette (warm paper / warm black with ember orange), one-click toggle across the custom-drawn window.
 - **Settings dialog**: gateway, API key, default model, connection test, automation toggles (auto start / agent mode / auto download default model / use external local service), external local URL, DeepSeek / OpenAI keys, models and base URLs, history limit, timeout, theme, system prompt.
 - **Voice bridge**: composer speaker chip streams replies to zTTS-Studio sentence by sentence; microphone chip receives zASR-Studio focus deliveries into the input box; settings dialog provides URLs, voice, engine, speed, target and connection checks.
-- **CLI modes**: `--smoke` (127 offline checks), `--ask`, `--list-models`, `--models`, `--download-model=<id>`, `--runtime-status`, `--voice-test`, `--demo-shot` (with `--demo-empty`, `--demo-kb`, `--demo-cmd`, `--demo-voice`).
+- **CLI modes**: `--smoke` (128 offline checks), `--ask`, `--list-models`, `--models`, `--download-model=<id>`, `--runtime-status`, `--voice-test`, `--demo-shot` (with `--demo-empty`, `--demo-kb`, `--demo-cmd`, `--demo-voice`).
 
 ## Attachment whitelist
 
@@ -170,7 +175,7 @@ The installer is per-user (`PrivilegesRequired=lowest`); file list lives in `ins
 - `--models`: list the built-in GGUF catalog.
 - `--download-model=<id>`: download a catalog model into `data\models`.
 - `--runtime-status`: show bundled runtime component status and local models.
-- `--smoke`: offline self test (127 checks).
+- `--smoke`: offline self test (128 checks).
 - `--voice-test[=seconds] [--out=file]`: probe zTTS-Studio / zASR-Studio, list voices, play a test sentence and watch focus deliveries.
 - `--search-probe="question" [--mode=auto|always|off] [--timeout=sec]`: run the real ZSearch linkage diagnostics.
 - `--demo-shot=out.png --theme=light|dark [--demo-empty]`: render demo screenshot.
@@ -185,7 +190,7 @@ The installer is per-user (`PrivilegesRequired=lowest`); file list lives in `ins
 
 ## Platform compatibility
 
-- **Windows x64 + FPC 3.2.2**: v3.1 verified with Release build, `--smoke` 127/127, live local-model search linkage and GUI citation badge; v2.1/v3.0 records still apply, real text and vision Q&A through a local gateway, three real client-area screenshots and installer build. v2.0 verified auto bootstrap, real local chat, agent MCP tool call, model download, clean shutdown and install/uninstall.
+- **Windows x64 + FPC 3.2.2**: v3.1 verified with Release build, `--smoke` 128/128, live local-model search linkage and GUI citation badge; v2.1/v3.0 records still apply, real text and vision Q&A through a local gateway, three real client-area screenshots and installer build. v2.0 verified auto bootstrap, real local chat, agent MCP tool call, model download, clean shutdown and install/uninstall.
 - **Linux x86_64**: v1.0 was compiled with FPC and captured under Xvfb; the v2 runtime supervisor and installer flow are **not yet verified on Linux**. Only Windows is supported for v2.
 - Automated click regression for drag/drop, paste and file dialogs is not scripted yet; only compile paths and offline checks are covered.
 

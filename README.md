@@ -2,13 +2,18 @@
 
 Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：用 **Lazarus + Free Pascal（LCL）** 编写，安装后点开即自动启动内置的 **Z-AgentHub 智能体运行时、本地 RAG 知识库与本地模型推理服务**，不需要用户手动配置环境、命令行或模型路径；日常对话、拖入代码文件/粘贴截图、图片识别、智能体工具调用与本地知识检索都能在同一个原生窗口里完成。
 
-- 版本：**3.4.0**（统一 Flux Workbench 配色 + Z Speech Studio 语音联动：zTTS-Studio 流式播报 / zASR-Studio 听写填入 + 知识库 RAG 工作区 + ZSearch Studio / 本机 zWiki-LF 自动发现联动）
+- 版本：**3.4.1**（Z Speech Studio 语音联动 + 本地 Studio 自动发现/拉起 + 统一 Flux Workbench 配色 + 知识库 RAG 工作区 + ZSearch Studio / 本机 zWiki-LF 自动发现联动）
+
+## v3.4.1 更新重点
+
+- **本地 Studio 自动发现与一键拉起**：输入坞开启「播报」/「听写」或设置窗点击「打开 Studio」时，如果 `http://127.0.0.1:8780` / `8781` 未运行，Z-AgentChat 会自动定位本机 zTTS-Studio / zASR-Studio 目录（环境变量 `ZTTS_STUDIO_HOME` / `ZASR_STUDIO_HOME`、同目录 `ztts\` / `zasr\`，或开发仓库的同级/上两级目录），选择带 FastAPI 依赖的 Python 解释器（环境变量 `ZTTS_PYTHON` / `ZASR_PYTHON`、Studio 内 venv 或 PATH），以隐藏窗口方式启动 `--serve --host 127.0.0.1 --port 8780/8781`，等待健康检查就绪后再继续，并给出明确状态提示；找不到本地 Studio 时提示手动启动与可设置的环境变量。
+- **诊断自愈**：`--voice-test` 首次探活失败时也会自动拉起本地 Studio 并重新探活，随后继续音色列表、真实播报与听写通道测试；`--smoke` 扩展至 **128 项**（新增环境变量定位本地 Studio 目录检查）。
 
 ## v3.4 更新重点
 
 - **Z Speech Studio 语音联动**：输入坞新增「播报」「听写」两个状态按钮，亮暗主题与输入坞统一。开启播报后，助手回复在流式生成时就按句切分送入本机 **zTTS-Studio**（`POST /api/speak`）并顺序播放，自动跳过代码块、清理 Markdown 标记；开启听写后，后台监听本机 **zASR-Studio** 的焦点投递（`GET /api/focus/deliveries`，目标默认 `agentchat`），最终纠错/润色文本自动填入输入框；全程不安装、不使用 Windows 键盘钩子。
 - **语音联动设置窗**（独立 `.lfm + .pas`）：从「设置 → 语音联动…」或命令面板打开，可配置 TTS / ASR 服务地址、合成引擎（自动 / SAPI / VoxCPM2）、语速、播报音色（支持从 zTTS-Studio 刷新 SAPI 与克隆音色列表）、自动播报、启动时自动监听、焦点目标，并可检测连接或一键打开两个 Studio 页面；设置随 `settings.ini` 持久化。
-- **诊断与自测**：新增 `--voice-test[=秒] [--out=log.txt]`，一次检查 zTTS / zASR 健康、音色列表、真实播报播放与听写通道捕获；`--smoke` 扩展至 **127 项**离线检查（新增流式句子切分、代码块静音、Markdown 清理、TTS 地址解析、语音设置持久化）；`--demo-shot` 支持 `--demo-voice` 截取语音设置窗。
+- **诊断与自测**：新增 `--voice-test[=秒] [--out=log.txt]`，一次检查 zTTS / zASR 健康、音色列表、真实播报播放与听写通道捕获；`--smoke` 扩展至 **128 项**离线检查（新增流式句子切分、代码块静音、Markdown 清理、TTS 地址解析、语音设置持久化）；`--demo-shot` 支持 `--demo-voice` 截取语音设置窗。
 - **细节修复**：命令面板超过 9 项时按选中项滚动显示；`Z-AgentChat.Theme` 更新为 Flux Workbench 语义色板（冷雾浅色 / 午夜深色 + 靛蓝强调色）。
 
 ## v3.3 更新重点
@@ -16,7 +21,7 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：
 - **本机 zWiki-LF 自动发现与直连**：对话需要搜索时，先自动探测 `http://127.0.0.1:8790/api/health`（可用环境变量 `ZWIKI_URL` 覆盖）。Wiki 在线就以 `/api/search` 直接检索本地知识库，按页面 `slug` 拼出可点击的 `/wiki/<slug>` 链接，把命中结果作为最优先来源注入回答上下文。
 - **ZSearch 与 Wiki 协同**：有 ZSearch Studio 时，Wiki 结果先入库，再由 ZSearch 补充公共搜索引擎与二次过滤；ZSearch 不可用但 Wiki 在线时，仅凭 Wiki 结果也能完成本轮回答，不报错。
 - **与 ZSearch Studio 1.5 体验统一**：空窗格式、安装器样式与 Ember & Slate 主题保持一致；`ZAgentChat-Setup-3.3.0.exe` 可选安装 ZSearch 1.5 组件。
-- **诊断与自测**：`--search-probe` 会在 `rationale` / `note` / `sources` 中显示 Wiki 命中情况；`--smoke` 保持 127 项离线检查全部通过。
+- **诊断与自测**：`--search-probe` 会在 `rationale` / `note` / `sources` 中显示 Wiki 命中情况；`--smoke` 保持 128 项离线检查全部通过。
 
 - 语言与框架：Object Pascal（Lazarus / FPC 3.2.2，LCL）
 - 界面：`.lfm` 窗体设计文件 + `.pas` 成对实现，原生控件 + 双缓冲 GDI 自绘主界面
@@ -29,14 +34,14 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：
 - **安装组件可选**：`ZAgentChat-Setup-3.3.0.exe` 提供「完整安装」（Chat + 可选 ZSearch Studio 搜索组件）、「仅 Chat」（运行时自动发现本机已安装的 ZSearch，找不到则纯文字对话）与「自定义」三种类型；ZSearch Studio 始终可以作为独立安装包单独使用。
 - **自动发现与纯文字回退**：Z-AgentChat 启动及发送时自动探测 ZSearch Studio（同目录 `zsearch\app\zsearch.exe`、环境变量 `ZSEARCH_EXE`、卸载注册表等）；找到即接入联网搜索，找不到则保持完整对话体验并明确提示，不阻塞主流程。
 - **与 ZSearch Studio 1.4 体验统一**：共用 Ember & Slate 视觉体系、独立品牌图标与统一风格安装程序；ZSearch 精简模型则自动拒绝 AI 检索，改用纯文本处理，不编造来源。
-- **兼容保留**：继续支持「联网·自动 / 总是 / 关闭」胶囊、`--search-probe` 诊断与 `--smoke` 127 项离线检查。
+- **兼容保留**：继续支持「联网·自动 / 总是 / 关闭」胶囊、`--search-probe` 诊断与 `--smoke` 128 项离线检查。
 
 ## v3.1 更新重点
 
 - **与 ZSearch Studio 双向联动**：顶栏新增「联网·自动 / 总是 / 关闭」胶囊；对话发送时由本地/DeepSeek 模型判断是否需要联网，需要时后台调用本机 ZSearch Studio 的 CLI、14 引擎插件、边搜边爬与反馈过滤链，按问题规划多条检索式并选源，再把带编号的来源上下文注入回答，卡片显示「已联网搜索 · N 条来源」徽标与 `[1][2]` 引用；点击徽标可反向打开 ZSearch Studio 并带入检索词。
 - **ZSearch 联动设置**：设置对话框新增「ZSearch 联动…」入口（独立 `.lfm + .pas` 窗体），可配置联网模式、ZSearch 可执行文件路径（支持自动探测安装目录、同目录 `zsearch\app\zsearch.exe`、环境变量 `ZSEARCH_EXE` 与卸载注册表）、引擎覆盖与超时；命令面板 `Ctrl K` 新增「ZSearch 联动设置…」「打开 ZSearch Studio」。
 - **开箱即用整合安装包**：`ZAgentChat-Setup-3.1.0.exe` 内置 ZSearch Studio（主程序、启动器、搜索内核、内置运行时与文档），安装后本机对话即可直接触发深度搜索；ZSearch Studio 另有独立安装包 `ZSearchStudio-Setup-1.3.0.exe`，可单装或与 Z-AgentChat 联动。v3.2.0 起该组件改为可选安装，独立安装包升级为 `ZSearchStudio-Setup-1.4.0.exe`。
-- **命令行诊断与自测**：新增 `--search-probe="问题"` 实跑诊断（输出 planner、queries、engines、sources 与引用上下文）；`--smoke` 扩展至 127 项离线检查（含联网模式解析、引擎白名单、启发式触发、LLM JSON 解析与设置持久化）。
+- **命令行诊断与自测**：新增 `--search-probe="问题"` 实跑诊断（输出 planner、queries、engines、sources 与引用上下文）；`--smoke` 扩展至 128 项离线检查（含联网模式解析、引擎白名单、启发式触发、LLM JSON 解析与设置持久化）。
 
 ## v3.0 更新重点
 
@@ -71,7 +76,7 @@ Z-AgentChat 是一个**开箱即用的桌面 AI 对话与知识库工作台**：
 - **浅色 / 深色主题**：Ember & Slate 语义色板（浅色暖羊皮纸 / 深色暖黑 + 余烬橙）一键切换，窗口客户区全部自绘、统一配色。
 - **设置对话框**：网关、API Key、默认模型、测试连接、自动化开关（自动启动 / 智能体 / 自动下载默认模型 / 使用外部本地服务）、外部服务地址、DeepSeek / OpenAI 的 Key、模型与接口地址、历史条数、超时、主题、系统提示词；保存后按需自动重启托管运行时。
 - **Z Speech Studio 语音联动**：输入坞「播报」按钮开启流式按句播报（zTTS-Studio，多音色 / 克隆音色）；「听写」按钮开启 zASR-Studio 焦点通道监听并自动填入输入框；设置页提供语音联动配置窗，命令行提供 `--voice-test` 诊断。
-- **命令行模式**：`--smoke`（127 项离线自测）、`--ask` 单次问答、`--list-models`、`--models`、`--download-model=<id>`、`--runtime-status`、`--voice-test`、`--demo-shot` 生成演示界面截图（支持 `--demo-empty`、`--demo-kb`、`--demo-cmd`、`--demo-voice`）。
+- **命令行模式**：`--smoke`（128 项离线自测）、`--ask` 单次问答、`--list-models`、`--models`、`--download-model=<id>`、`--runtime-status`、`--voice-test`、`--demo-shot` 生成演示界面截图（支持 `--demo-empty`、`--demo-kb`、`--demo-cmd`、`--demo-voice`）。
 
 ## 附件类型白名单
 
@@ -247,7 +252,7 @@ pwsh -File tools\build_installer.ps1 -Iscc "ISCC.exe" -PortableZip
 - `--models`：列出内置 GGUF 模型目录（默认模型、识图标记、体积）。
 - `--download-model=<id>`：把目录中的模型下载到当前数据目录 `data\models`。
 - `--runtime-status`：打印内置运行时组件是否存在、模型目录与本地模型列表。
-- `--smoke`：内置离线自测（127 项检查，不访问网络）。
+- `--smoke`：内置离线自测（128 项检查，不访问网络）。
 - `--search-probe="问题" [--mode=auto|always|off] [--exe=路径] [--timeout=秒] [--context-out=文件]`：真实调用 ZSearch 联动链做诊断，打印 planner、检索式、引擎、来源与引用上下文。
 - `--demo-shot=out.png --theme=light|dark [--demo-empty] [--demo-kb] [--demo-cmd]`：生成指定主题/状态的演示界面截图。
 - `--version` / `--help`：显示版本与用法。
