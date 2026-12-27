@@ -1,4 +1,4 @@
-# 架构说明（v3.0）
+# 架构说明（v3.4）
 
 ## 分层
 
@@ -12,7 +12,8 @@
 - **知识库** `ZAgentChat.Rag`：RAG 状态/文档/检索/导入/删除后台任务，HTTP 与 `rag_cli.py --json` 桥接，引用上下文与引用徽章文案
 - **运行时** `ZAgentChat.Runtime`：运行时探测、启动脚本、PID、端口探测、进程清理
 - **运行时** `ZAgentChat.Models`：模型目录、下载器、llama 启动线程、自动引导线程
-- **工具** `ZAgentChat.Cli` / `ConsoleIO` / `Utf8Fix`：命令行模式、控制台输出、UTF-8 守卫
+- **语音** `ZAgentChat.Voice`：zTTS-Studio 播报队列（句子切分、Markdown/代码块过滤、音频下载与顺序播放）、zASR-Studio 焦点投递轮询线程、HTTP 探测与音色列表；`ZAgentChat.VoiceConfigForm`（`.lfm + .pas`）提供语音联动设置窗
+- **工具** `ZAgentChat.Cli` / `ConsoleIO` / `Utf8Fix`：命令行模式（含 `--voice-test` 语音诊断）、控制台输出、UTF-8 守卫
 
 ## 运行时目录布局
 
