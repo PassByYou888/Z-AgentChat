@@ -38,6 +38,9 @@ function VoiceParseSpeakURL(const ABase, AJSON: string; out AFullURL, AErr: stri
 function VoiceFetchToFile(const AURL, AFile: string; ATimeoutMs: Integer; out AErr: string): Boolean;
 function VoiceOpenURL(const AURL: string): Boolean;
 function VoiceTempFile(const APrefix: string): string;
+function VoiceFindStudioHome(const AKind: string; out AHome: string): Boolean;
+function VoiceEnsureStudioRunning(const ABase, AKind: string; AWaitMs: Integer;
+  out ALaunched: Boolean; out AErr: string): Boolean;
 
 type
   TVoiceSpeaker = class(TThread)
@@ -114,6 +117,259 @@ end;
 function VoiceOpenURL(const AURL: string): Boolean;
 begin
   Result := ShellExecute(0, 'open', PChar(AURL), nil, nil, SW_SHOWNORMAL) > 32;
+end;
+
+{ === Local Z Speech Studio discovery + one-click launch (3.4.1) ===
+  The desktop app can bring up a local zTTS-Studio / zASR-Studio when its
+  HTTP probe is down. Studio roots are resolved from environment variables
+  or sibling directories only (no machine-specific absolute paths):
+    ZTTS_STUDIO_HOME / ZTTS_HOME, ZASR_STUDIO_HOME / ZASR_HOME
+    <exe dir>\ztts | <exe dir>\zasr (installed layout)
+    <exe dir>\..\zTTS-Studio | <exe dir>\..\..\zTTS-Studio (repo layout)
+  The Python interpreter is resolved from *_PYTHON env vars, a venv inside
+  the Studio root, or PATH. }
+
+function VoiceStudioScript(const AKind: string): string;
+begin
+  if AKind = 'asr' then
+    Result := 'zasr_studio.py'
+  else
+    Result := 'ztts_studio.py';
+end;
+
+function VoiceStudioEnvName(const AKind, ASuffix: string): string;
+begin
+  if AKind = 'asr' then
+    Result := 'ZASR' + ASuffix
+  else
+    Result := 'ZTTS' + ASuffix;
+end;
+
+function VoiceFindStudioHome(const AKind: string; out AHome: string): Boolean;
+var
+  Script, ExeDir, EnvVal, Cand: string;
+  I: Integer;
+
+  function DirWithScript(const ADir: string): string;
+  var
+    D: string;
+  begin
+    D := ExcludeTrailingPathDelimiter(Trim(ADir));
+    if D = '' then
+      Exit('');
+    D := ExpandFileName(D);
+    if FileExists(IncludeTrailingPathDelimiter(D) + Script) then
+      Result := D
+    else
+      Result := '';
+  end;
+
+begin
+  Result := False;
+  AHome := '';
+  Script := VoiceStudioScript(AKind);
+  ExeDir := ExtractFileDir(ExpandFileName(ParamStr(0)));
+
+  for I := 0 to 1 do
+  begin
+    if I = 0 then
+      EnvVal := Trim(GetEnvironmentVariable(VoiceStudioEnvName(AKind, '_STUDIO_HOME')))
+    else
+      EnvVal := Trim(GetEnvironmentVariable(VoiceStudioEnvName(AKind, '_HOME')));
+    if EnvVal <> '' then
+    begin
+      Cand := DirWithScript(EnvVal);
+      if Cand <> '' then
+      begin
+        AHome := Cand;
+        Exit(True);
+      end;
+    end;
+  end;
+
+  if AKind = 'asr' then
+  begin
+    Cand := DirWithScript(IncludeTrailingPathDelimiter(ExeDir) + 'zasr');
+    if (Cand = '') then Cand := DirWithScript(IncludeTrailingPathDelimiter(ExeDir) + '..\zasr');
+    if (Cand = '') then Cand := DirWithScript(IncludeTrailingPathDelimiter(ExeDir) + '..\zASR-Studio');
+    if (Cand = '') then Cand := DirWithScript(IncludeTrailingPathDelimiter(ExeDir) + '..\..\zASR-Studio');
+  end
+  else
+  begin
+    Cand := DirWithScript(IncludeTrailingPathDelimiter(ExeDir) + 'ztts');
+    if (Cand = '') then Cand := DirWithScript(IncludeTrailingPathDelimiter(ExeDir) + '..\ztts');
+    if (Cand = '') then Cand := DirWithScript(IncludeTrailingPathDelimiter(ExeDir) + '..\zTTS-Studio');
+    if (Cand = '') then Cand := DirWithScript(IncludeTrailingPathDelimiter(ExeDir) + '..\..\zTTS-Studio');
+  end;
+  if Cand <> '' then
+  begin
+    AHome := Cand;
+    Result := True;
+  end;
+end;
+
+function VoicePythonHasDeps(const APython: string): Boolean;
+var
+  Root: string;
+begin
+  Root := IncludeTrailingPathDelimiter(ExtractFileDir(APython));
+  Result := DirectoryExists(Root + 'Lib\site-packages\fastapi') or
+    DirectoryExists(Root + 'Lib\site-packages\uvicorn');
+end;
+
+function VoiceFindPython(const AHome, AKind: string): string;
+var
+  EnvVal, PathEnv, Dir, Cand: string;
+  P: Integer;
+begin
+  Result := '';
+  EnvVal := Trim(GetEnvironmentVariable(VoiceStudioEnvName(AKind, '_PYTHON')));
+  if (EnvVal <> '') and FileExists(EnvVal) then
+  begin
+    Result := EnvVal;
+    Exit;
+  end;
+  Cand := IncludeTrailingPathDelimiter(AHome) + '.venv\Scripts\python.exe';
+  if FileExists(Cand) then begin Result := Cand; Exit; end;
+  Cand := IncludeTrailingPathDelimiter(AHome) + 'venv\Scripts\python.exe';
+  if FileExists(Cand) then begin Result := Cand; Exit; end;
+  Cand := IncludeTrailingPathDelimiter(AHome) + 'runtime\python\python.exe';
+  if FileExists(Cand) then begin Result := Cand; Exit; end;
+
+  // Search PATH for python.exe / python3.exe
+  PathEnv := GetEnvironmentVariable('PATH');
+  while PathEnv <> '' do
+  begin
+    P := Pos(';', PathEnv);
+    if P > 0 then
+    begin
+      Dir := Copy(PathEnv, 1, P - 1);
+      Delete(PathEnv, 1, P);
+    end
+    else
+    begin
+      Dir := PathEnv;
+      PathEnv := '';
+    end;
+    Dir := Trim(Dir);
+    if (Length(Dir) >= 2) and (Dir[1] = '"') and (Dir[Length(Dir)] = '"') then
+      Dir := Copy(Dir, 2, Length(Dir) - 2);
+    Dir := ExcludeTrailingPathDelimiter(Dir);
+    if Dir = '' then
+      Continue;
+    Cand := IncludeTrailingPathDelimiter(Dir) + 'python.exe';
+    if FileExists(Cand) and VoicePythonHasDeps(Cand) then begin Result := Cand; Exit; end;
+    Cand := IncludeTrailingPathDelimiter(Dir) + 'python3.exe';
+    if FileExists(Cand) and VoicePythonHasDeps(Cand) then begin Result := Cand; Exit; end;
+  end;
+end;
+
+function VoiceURLIsLocal(const ABase: string): Boolean;
+var
+  S: string;
+begin
+  S := LowerCase(VoiceNormalizeBase(ABase));
+  Result := (Pos('http://127.0.0.1', S) = 1) or (Pos('http://localhost', S) = 1) or
+    (Pos('http://[::1]', S) = 1);
+end;
+
+function VoiceURLPort(const ABase: string; ADefault: Integer): Integer;
+var
+  S: string;
+  P, Code: Integer;
+begin
+  Result := ADefault;
+  S := VoiceNormalizeBase(ABase);
+  P := Pos('://', S);
+  if P > 0 then
+    Delete(S, 1, P + 2);
+  P := LastDelimiter(':', S);
+  if (P > 0) and (P < Length(S)) then
+  begin
+    Val(Trim(Copy(S, P + 1, Length(S))), Result, Code);
+    if Code <> 0 then
+      Result := ADefault;
+  end;
+end;
+
+function VoiceEnsureStudioRunning(const ABase, AKind: string; AWaitMs: Integer;
+  out ALaunched: Boolean; out AErr: string): Boolean;
+var
+  Home, Python, Script, Cmd, LastErr: string;
+  CmdW, HomeW: UnicodeString;
+  Port: Integer;
+  SI: Windows.TStartupInfoW;
+  PI: Windows.TProcessInformation;
+  Start: QWord;
+  LabelName: string;
+begin
+  Result := False;
+  ALaunched := False;
+  AErr := '';
+  if VoiceProbe(ABase, AErr) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  if AKind = 'asr' then
+    LabelName := 'zASR-Studio'
+  else
+    LabelName := 'zTTS-Studio';
+  if not VoiceURLIsLocal(ABase) then
+  begin
+    AErr := '服务未运行且不是本机地址：' + AErr;
+    Exit;
+  end;
+  if not VoiceFindStudioHome(AKind, Home) then
+  begin
+    AErr := '未找到本地 ' + LabelName + ' 目录（可设置环境变量 ' +
+      VoiceStudioEnvName(AKind, '_STUDIO_HOME') + '）';
+    Exit;
+  end;
+  Python := VoiceFindPython(Home, AKind);
+  if Python = '' then
+  begin
+    AErr := '未找到 Python 解释器（可设置环境变量 ' +
+      VoiceStudioEnvName(AKind, '_PYTHON') + '）';
+    Exit;
+  end;
+  Script := IncludeTrailingPathDelimiter(Home) + VoiceStudioScript(AKind);
+  if AKind = 'asr' then
+    Port := VoiceURLPort(ABase, 8781)
+  else
+    Port := VoiceURLPort(ABase, 8780);
+  Cmd := '"' + Python + '" -X utf8 "' + Script + '" --serve --host 127.0.0.1 --port ' +
+    IntToStr(Port);
+  CmdW := UTF8Decode(Cmd);
+  UniqueString(CmdW);
+  HomeW := UTF8Decode(Home);
+  UniqueString(HomeW);
+  FillChar(SI, SizeOf(SI), 0);
+  SI.cb := SizeOf(SI);
+  FillChar(PI, SizeOf(PI), 0);
+  if not CreateProcessW(nil, PWideChar(CmdW), nil, nil, False,
+    CREATE_NO_WINDOW or CREATE_NEW_PROCESS_GROUP, nil, PWideChar(HomeW), SI, PI) then
+  begin
+    AErr := '启动 ' + LabelName + ' 失败（错误码 ' + IntToStr(GetLastError) + '）';
+    Exit;
+  end;
+  CloseHandle(PI.hThread);
+  CloseHandle(PI.hProcess);
+  ALaunched := True;
+  Start := GetTickCount64;
+  LastErr := AErr;
+  while GetTickCount64 - Start < QWord(AWaitMs) do
+  begin
+    Sleep(350);
+    if VoiceProbe(ABase, LastErr) then
+    begin
+      AErr := '';
+      Result := True;
+      Exit;
+    end;
+  end;
+  AErr := '已启动本地 ' + LabelName + '，但 ' + IntToStr(AWaitMs div 1000) +
+    ' 秒内未就绪：' + LastErr;
 end;
 
 { Strip Markdown/code noise so the spoken reply stays natural. }

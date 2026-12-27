@@ -6759,8 +6759,26 @@ begin
 end;
 
 procedure TAgentChatForm.DoToggleSpeak;
+var
+  Err: string;
+  Launched, Ready: Boolean;
+  Note: string;
 begin
   FSettings.TtsAutoSpeak := not FSettings.TtsAutoSpeak;
+  Note := '';
+  if FSettings.TtsAutoSpeak then
+  begin
+    Ready := VoiceProbe(FSettings.TtsURL, Err);
+    if not Ready then
+    begin
+      ShowToast('正在启动本地 zTTS-Studio…');
+      Ready := VoiceEnsureStudioRunning(FSettings.TtsURL, 'tts', 30000, Launched, Err);
+      if Ready and Launched then
+        Note := '（已自动启动本地 Studio）'
+      else if not Ready then
+        Note := '；但 zTTS-Studio 未连接：' + Err;
+    end;
+  end;
   FSettings.Save(SettingsFile);
   if FVoiceSpeaker <> nil then
   begin
@@ -6770,7 +6788,7 @@ begin
       FVoiceSpeaker.StopAll;
   end;
   if FSettings.TtsAutoSpeak then
-    ShowToast('语音播报已开启：' + FSettings.TtsVoice + '（边生成边按句播报）')
+    ShowToast('语音播报已开启：' + FSettings.TtsVoice + '（边生成边按句播报）' + Note)
   else
     ShowToast('语音播报已关闭');
   Invalidate;
@@ -6802,7 +6820,11 @@ begin
 end;
 
 procedure TAgentChatForm.DoToggleAsr;
+var
+  Err, AsrNote: string;
+  Launched: Boolean;
 begin
+  AsrNote := '';
   if FVoiceAsr <> nil then
   begin
     StopAsrListener;
@@ -6812,10 +6834,21 @@ begin
   end
   else
   begin
+    if not VoiceProbe(FSettings.AsrURL, Err) then
+    begin
+      ShowToast('正在启动本地 zASR-Studio…');
+      if VoiceEnsureStudioRunning(FSettings.AsrURL, 'asr', 30000, Launched, Err) then
+        AsrNote := '（已自动启动本地 Studio）'
+      else
+        AsrNote := '；但 zASR-Studio 未连接：' + Err;
+    end;
     FSettings.AsrAutoListen := True;
     FSettings.Save(SettingsFile);
     StartAsrListener;
-    ShowToast('语音听写已开启，正在连接 zASR-Studio…');
+    if AsrNote = '' then
+      ShowToast('语音听写已开启，正在连接 zASR-Studio…')
+    else
+      ShowToast('语音听写已开启' + AsrNote);
   end;
   Invalidate;
 end;

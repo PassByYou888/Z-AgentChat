@@ -22,13 +22,13 @@ function RunCli: Integer;
 implementation
 
 uses
-  Classes, SysUtils, Graphics, fpjson,
+  Windows, Classes, SysUtils, Graphics, fpjson,
   ZAgentChat.Types, ZAgentChat.Store, ZAgentChat.ConsoleIO, ZAgentChat.Api,
   ZAgentChat.Runtime, ZAgentChat.Models, ZAgentChat.Files, ZAgentChat.Search,
   ZAgentChat.Voice;
 
 const
-  AppVersion = '3.4.0';
+  AppVersion = '3.4.1';
   TinyPngBase64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -203,6 +203,8 @@ var
   SParts: TStringArray;
   SInFence: Boolean;
   SVoice1, SVoice2: TAppSettings;
+  SHome, STmpHome, SOldEnv: string;
+  SHomeList: TStringList;
 begin
   GChecks := 0;
   GFail := 0;
@@ -715,6 +717,30 @@ begin
     SVoice2.Free;
   end;
 
+  // v3.4.1 local Studio discovery from environment
+  STmpHome := IncludeTrailingPathDelimiter(AppDataDir) + 'smoke_tts_home';
+  ForceDirectories(STmpHome);
+  SHomeList := TStringList.Create;
+  try
+    SHomeList.Text := 'placeholder';
+    SHomeList.SaveToFile(IncludeTrailingPathDelimiter(STmpHome) + 'ztts_studio.py');
+  finally
+    SHomeList.Free;
+  end;
+  SOldEnv := GetEnvironmentVariable('ZTTS_STUDIO_HOME');
+  Windows.SetEnvironmentVariableW('ZTTS_STUDIO_HOME', PWideChar(UTF8Decode(STmpHome)));
+  try
+    Chk(VoiceFindStudioHome('tts', SHome) and (ExpandFileName(SHome) = ExpandFileName(STmpHome)),
+      'v3.4.1 local Studio home discovered from env');
+  finally
+    if SOldEnv = '' then
+      Windows.SetEnvironmentVariableW('ZTTS_STUDIO_HOME', nil)
+    else
+      Windows.SetEnvironmentVariableW('ZTTS_STUDIO_HOME', PWideChar(UTF8Decode(SOldEnv)));
+    DeleteFile(IncludeTrailingPathDelimiter(STmpHome) + 'ztts_studio.py');
+    RemoveDir(STmpHome);
+  end;
+
   ConOutLn(Format('SMOKE %s checks=%d failed=%d', ['RESULT:', GChecks, GFail]));
   if GFail = 0 then
     ConOutLn('SMOKE OK checks=' + IntToStr(GChecks) + ' failed=0')
@@ -1217,7 +1243,7 @@ var
   Sp: TVoiceSpeaker;
   L: TVoiceAsrListener;
   I, WaitSec, WaitMs: Integer;
-  Online, HaveASR: Boolean;
+  Online, HaveASR, Launched: Boolean;
   Texts: TStringArray;
   Start: QWord;
   TtsOk, AsrOk, VoiceOk, SpeakOk: Boolean;
@@ -1257,8 +1283,18 @@ begin
     Emit('VOICE TEST tts=' + S.TtsURL + ' asr=' + S.AsrURL + ' target=' + S.AsrTarget);
     TtsOk := VoiceProbe(S.TtsURL, Err);
     Emit('tts_probe=' + ProbeBoolStr(TtsOk) + ' error=' + Err);
+    if not TtsOk then
+    begin
+      TtsOk := VoiceEnsureStudioRunning(S.TtsURL, 'tts', 30000, Launched, Err);
+      Emit('tts_autostart=' + ProbeBoolStr(TtsOk) + ' launched=' + ProbeBoolStr(Launched) + ' error=' + Err);
+    end;
     AsrOk := VoiceProbe(S.AsrURL, Err);
     Emit('asr_probe=' + ProbeBoolStr(AsrOk) + ' error=' + Err);
+    if not AsrOk then
+    begin
+      AsrOk := VoiceEnsureStudioRunning(S.AsrURL, 'asr', 30000, Launched, Err);
+      Emit('asr_autostart=' + ProbeBoolStr(AsrOk) + ' launched=' + ProbeBoolStr(Launched) + ' error=' + Err);
+    end;
     VoiceOk := VoiceGetVoices(S.TtsURL, Voices, Err);
     Emit('voices=' + IntToStr(Length(Voices)) + ' ok=' + ProbeBoolStr(VoiceOk) + ' error=' + Err);
     if VoiceOk then

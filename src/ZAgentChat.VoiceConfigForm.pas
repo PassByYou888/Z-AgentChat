@@ -316,15 +316,51 @@ begin
 end;
 
 procedure TVoiceConfigForm.BtnTtsOpenClick(Sender: TObject);
+var
+  Err: string;
+  Launched: Boolean;
 begin
+  if not VoiceProbe(EdTtsURL.Text, Err) then
+  begin
+    ShowStatus('本地 zTTS-Studio 未运行，正在尝试启动并等待就绪…', False);
+    Application.ProcessMessages;
+    if not VoiceEnsureStudioRunning(EdTtsURL.Text, 'tts', 30000, Launched, Err) then
+    begin
+      ShowStatus('无法启动 zTTS-Studio：' + Err + '。请手动启动 Studio（可设置 ZTTS_STUDIO_HOME）。', True);
+      Exit;
+    end;
+    if Launched then
+      ShowStatus('已自动启动本地 zTTS-Studio：' + VoiceNormalizeBase(EdTtsURL.Text), False)
+    else
+      ShowStatus('zTTS-Studio 已连接：' + VoiceNormalizeBase(EdTtsURL.Text), False);
+    Application.ProcessMessages;
+  end;
   if not VoiceOpenURL(VoiceNormalizeBase(EdTtsURL.Text)) then
-    ShowStatus('无法打开浏览器，请手动访问 TTS 服务地址', True);
+    ShowStatus('Studio 已就绪，但无法打开浏览器，请手动访问 TTS 服务地址', True);
 end;
 
 procedure TVoiceConfigForm.BtnAsrOpenClick(Sender: TObject);
+var
+  Err: string;
+  Launched: Boolean;
 begin
+  if not VoiceProbe(EdAsrURL.Text, Err) then
+  begin
+    ShowStatus('本地 zASR-Studio 未运行，正在尝试启动并等待就绪…', False);
+    Application.ProcessMessages;
+    if not VoiceEnsureStudioRunning(EdAsrURL.Text, 'asr', 30000, Launched, Err) then
+    begin
+      ShowStatus('无法启动 zASR-Studio：' + Err + '。请手动启动 Studio（可设置 ZASR_STUDIO_HOME）。', True);
+      Exit;
+    end;
+    if Launched then
+      ShowStatus('已自动启动本地 zASR-Studio：' + VoiceNormalizeBase(EdAsrURL.Text), False)
+    else
+      ShowStatus('zASR-Studio 已连接：' + VoiceNormalizeBase(EdAsrURL.Text), False);
+    Application.ProcessMessages;
+  end;
   if not VoiceOpenURL(VoiceNormalizeBase(EdAsrURL.Text)) then
-    ShowStatus('无法打开浏览器，请手动访问 ASR 服务地址', True);
+    ShowStatus('Studio 已就绪，但无法打开浏览器，请手动访问 ASR 服务地址', True);
 end;
 
 procedure TVoiceConfigForm.BtnCancelClick(Sender: TObject);
