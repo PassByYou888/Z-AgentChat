@@ -185,7 +185,46 @@
       "risk": "read",
       "timeout_ms": 5000
     },
-    "mcp_servers": []
+    "mcp_servers": [
+      {
+        "id": "ztts",
+        "enabled": true,
+        "transport": "stdio",
+        "command": "${ZTTS_PYTHON}",
+        "args": [
+          "-X",
+          "utf8",
+          "${ZTTS_STUDIO_HOME}/ztts_studio.py",
+          "--mcp-stdio"
+        ],
+        "cwd": "${ZTTS_STUDIO_HOME}",
+        "env": {
+          "PYTHONUTF8": "1",
+          "PYTHONIOENCODING": "utf-8"
+        },
+        "risk": "write",
+        "timeout_s": 180
+      },
+      {
+        "id": "zasr",
+        "enabled": true,
+        "transport": "stdio",
+        "command": "${ZASR_PYTHON}",
+        "args": [
+          "-X",
+          "utf8",
+          "${ZASR_STUDIO_HOME}/zasr_studio.py",
+          "--mcp-stdio"
+        ],
+        "cwd": "${ZASR_STUDIO_HOME}",
+        "env": {
+          "PYTHONUTF8": "1",
+          "PYTHONIOENCODING": "utf-8"
+        },
+        "risk": "write",
+        "timeout_s": 180
+      }
+    ]
   },
   "gpu": {
     "enabled": false,

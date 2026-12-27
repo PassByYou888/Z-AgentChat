@@ -77,7 +77,7 @@ function ThreadTerminated(AThread: TThread): Boolean;
 implementation
 
 uses
-  Math;
+  Math, ZAgentChat.Voice;
 
 type
   TThreadProbe = class(TThread)
@@ -459,6 +459,19 @@ var
   LogFile, CmdFile, Provs, Cmd, Port: string;
   Env: TStringList;
   P: DWORD;
+
+  procedure AddVoiceStudioEnv(const AKind, APrefix: string);
+  var
+    Home, Py: string;
+  begin
+    if not VoiceFindStudioHome(AKind, Home) then
+      Exit;
+    Env.Add(APrefix + '_STUDIO_HOME=' + Home);
+    Py := VoiceFindPython(Home, AKind);
+    if Py <> '' then
+      Env.Add(APrefix + '_PYTHON=' + Py);
+  end;
+
 begin
   Result := False;
   APID := 0;
@@ -510,6 +523,9 @@ begin
       Env.Add('OPENAI_BASE_URL=' + Trim(AOpenAIBase));
     if Trim(AOpenAIModel) <> '' then
       Env.Add('OPENAI_MODEL=' + Trim(AOpenAIModel));
+    // Portable Z Speech Studio MCP wiring for the bundled gateway.
+    AddVoiceStudioEnv('tts', 'ZTTS');
+    AddVoiceStudioEnv('asr', 'ZASR');
     if SpawnHiddenCmd('"' + CmdFile + '"', APaths.HubDir, Env, P) then
     begin
       APID := P;

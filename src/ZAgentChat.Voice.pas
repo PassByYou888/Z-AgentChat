@@ -39,6 +39,7 @@ function VoiceFetchToFile(const AURL, AFile: string; ATimeoutMs: Integer; out AE
 function VoiceOpenURL(const AURL: string): Boolean;
 function VoiceTempFile(const APrefix: string): string;
 function VoiceFindStudioHome(const AKind: string; out AHome: string): Boolean;
+function VoiceFindPython(const AHome, AKind: string): string;
 function VoiceEnsureStudioRunning(const ABase, AKind: string; AWaitMs: Integer;
   out ALaunched: Boolean; out AErr: string): Boolean;
 
