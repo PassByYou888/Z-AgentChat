@@ -35,6 +35,9 @@ type
     Hybrid: Boolean;
     ChunkSize: Integer;
     ErrorMsg: string;
+    { Z-AgentHub MCP tool bridge signal (from relay /health) }
+    McpConnected: Boolean;
+    McpToolCount: Integer;
   end;
 
   TRagDoc = record
@@ -484,8 +487,11 @@ end;
 function FetchRagStatus(const ABase, AAPIKey: string; out AStatus: TRagStatus; out AErr: string): Boolean;
 var
   C: TFPHTTPClient;
-  Body: string;
+  Body, HBody: string;
   URL: string;
+  HD: TJSONData;
+  HRoot, HMcp: TJSONObject;
+  HTools: TJSONArray;
 begin
   AStatus := Default(TRagStatus);
   AErr := '';
@@ -506,6 +512,32 @@ begin
         Exit;
       end;
       Result := ParseRagStatusJSON(Body, AStatus, AErr);
+      { Relay /health reports the Z-series MCP bridge + tool count; surface it in UI. }
+      try
+        HBody := C.Get(RagTrimSlash(ABase) + '/health');
+        if (C.ResponseStatusCode >= 200) and (C.ResponseStatusCode < 300) then
+        begin
+          HD := GetJSON(HBody);
+          try
+            if HD is TJSONObject then
+            begin
+              HRoot := TJSONObject(HD);
+              HMcp := JObj(HRoot, 'mcp');
+              if HMcp <> nil then
+              begin
+                AStatus.McpConnected := JBool(HMcp, 'connected', False);
+                HTools := JArr(HMcp, 'tool_names');
+                if HTools <> nil then
+                  AStatus.McpToolCount := HTools.Count;
+              end;
+            end;
+          finally
+            HD.Free;
+          end;
+        end;
+      except
+        { health shape is optional; RAG status still succeeds without it }
+      end;
     except
       on E: Exception do
       begin
