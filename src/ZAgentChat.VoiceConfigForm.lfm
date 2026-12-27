@@ -11,6 +11,7 @@ object VoiceConfigForm: TVoiceConfigForm
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
   Font.Height = -14
+  Font.Quality = fqCleartypeNatural
   Font.Name = 'Microsoft YaHei UI'
   Font.Style = []
   Position = poOwnerFormCenter
@@ -22,6 +23,7 @@ object VoiceConfigForm: TVoiceConfigForm
     Height = 28
     Caption = '语音联动（Z Speech Studio）'
     Font.Height = -21
+    Font.Quality = fqCleartypeNatural
     Font.Name = 'Microsoft YaHei UI'
     Font.Style = [fsBold]
     ParentFont = False
@@ -34,6 +36,7 @@ object VoiceConfigForm: TVoiceConfigForm
     AutoSize = False
     Caption = '接入 zTTS-Studio（流式播报）与 zASR-Studio（听写纠错），统一在对话窗口内使用。'
     Font.Height = -12
+    Font.Quality = fqCleartypeNatural
     ParentFont = False
   end
   object LblTtsTitle: TLabel
@@ -43,6 +46,7 @@ object VoiceConfigForm: TVoiceConfigForm
     Height = 20
     Caption = '语音播报 · zTTS-Studio'
     Font.Height = -15
+    Font.Quality = fqCleartypeNatural
     Font.Style = [fsBold]
     ParentFont = False
   end
@@ -145,6 +149,7 @@ object VoiceConfigForm: TVoiceConfigForm
     Height = 20
     Caption = '语音听写 · zASR-Studio'
     Font.Height = -15
+    Font.Quality = fqCleartypeNatural
     Font.Style = [fsBold]
     ParentFont = False
   end
@@ -211,6 +216,7 @@ object VoiceConfigForm: TVoiceConfigForm
     WordWrap = True
     Caption = '听写开启后，zASR-Studio 识别并润色的文本会经焦点目标通道自动填入本应用输入框；不安装、不使用 Windows 键盘钩子。'
     Font.Height = -12
+    Font.Quality = fqCleartypeNatural
     ParentFont = False
   end
   object LblStatus: TLabel
@@ -221,6 +227,7 @@ object VoiceConfigForm: TVoiceConfigForm
     AutoSize = False
     WordWrap = True
     Font.Height = -12
+    Font.Quality = fqCleartypeNatural
     ParentFont = False
   end
   object BtnCancel: TButton

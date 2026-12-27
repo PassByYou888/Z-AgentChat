@@ -32,8 +32,8 @@ begin
       Halt(CliCode);
     end;
 
-    RequireDerivedFormResource := False;
-    Application.Scaled := False;
+    RequireDerivedFormResource := True;
+    Application.Scaled := True;
     Application.Title := 'Z-AgentChat';
     Application.Initialize;
     Application.CreateForm(TAgentChatForm, AgentChatForm);

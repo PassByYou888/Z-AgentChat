@@ -11,6 +11,7 @@ object SearchConfigForm: TSearchConfigForm
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
   Font.Height = -14
+  Font.Quality = fqCleartypeNatural
   Font.Name = 'Microsoft YaHei UI'
   Font.Style = []
   Position = poOwnerFormCenter
@@ -22,6 +23,7 @@ object SearchConfigForm: TSearchConfigForm
     Height = 28
     Caption = '联网搜索联动（ZSearch Studio）'
     Font.Height = -21
+    Font.Quality = fqCleartypeNatural
     Font.Name = 'Microsoft YaHei UI'
     Font.Style = [fsBold]
     ParentFont = False
@@ -34,6 +36,7 @@ object SearchConfigForm: TSearchConfigForm
     AutoSize = False
     Caption = '对话时由 Agent 判断是否需要联网，再调用 ZSearch Studio 多引擎搜索并带引用回答。'
     Font.Height = -12
+    Font.Quality = fqCleartypeNatural
     Font.Style = []
     ParentFont = False
   end
@@ -61,6 +64,7 @@ object SearchConfigForm: TSearchConfigForm
     WordWrap = True
     Caption = '自动判断：由当前模型决定是否搜索，普通闲聊不打扰；总是联网：每轮都搜索；关闭联网：只做普通对话。'
     Font.Height = -12
+    Font.Quality = fqCleartypeNatural
     Font.Style = []
     ParentFont = False
   end
@@ -95,6 +99,7 @@ object SearchConfigForm: TSearchConfigForm
     AutoSize = False
     Caption = '优先读取 ZSEARCH_EXE 环境变量，再在安装目录、本机程序和注册表中查找。'
     Font.Height = -12
+    Font.Quality = fqCleartypeNatural
     Font.Style = []
     ParentFont = False
   end
@@ -120,6 +125,7 @@ object SearchConfigForm: TSearchConfigForm
     AutoSize = False
     Caption = '可选：bing, baidu, so360, quark, github, arxiv, hackernews, limetorrents, magnet_meta, bing_image（逗号分隔）'
     Font.Height = -12
+    Font.Quality = fqCleartypeNatural
     Font.Style = []
     ParentFont = False
   end
@@ -144,6 +150,7 @@ object SearchConfigForm: TSearchConfigForm
     Height = 18
     Caption = '建议 45–90；多引擎聚合与页面抓取会占用数秒'
     Font.Height = -12
+    Font.Quality = fqCleartypeNatural
     Font.Style = []
     ParentFont = False
   end
@@ -163,6 +170,7 @@ object SearchConfigForm: TSearchConfigForm
     Height = 20
     AutoSize = False
     Font.Height = -12
+    Font.Quality = fqCleartypeNatural
     Font.Style = []
     ParentFont = False
   end
