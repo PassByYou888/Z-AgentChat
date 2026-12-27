@@ -200,6 +200,28 @@ The installer is per-user (`PrivilegesRequired=lowest`); file list lives in `ins
 - Build time: Free Pascal 3.2.2 (RTL/FCL: `fphttpclient`, `fpjson`, `Process`, `Classes`, `SysUtils`, `Windows`, `ShellApi`), Lazarus LCL, optional PascalMake, Inno Setup 7 for the installer.
 - Runtime (bundled by installer): `zagentchat.exe`, embedded Python 3.12.7, Z-AgentHub runtime, llama.cpp `llama-server.exe`, model downloader script. No extra system dependencies beyond Windows 10/11 x64.
 
+## Z-Series Tool System and Repository Links
+
+- Base of the tool system: Z-AgentHub (including the Z-AgentHub RAG information support subsystem).
+- Tools that depend on Z-AgentHub: Z-AgentHub RAG, Z-AgentChat, ZSearch Studio, zWiki-LF.
+- Layering: Z-AgentChat is the top-level application; below it sits ZSearch Studio in the middle; the base is Z-AgentHub (with RAG).
+- Retrieval chain: when Z-AgentChat triggers a search, it forwards the request to ZSearch Studio; ZSearch Studio decides by environment whether to search zWiki-LF, and forwards the query to Z-AgentHub RAG at the same time.
+- This repository: This repository is the top-level application of the Z-series tool system; when a search is triggered it forwards the request to ZSearch Studio, which decides by environment whether to search zWiki-LF and forwards the query to Z-AgentHub RAG; it depends on the Z-AgentHub base.
+
+### Other Z-series tool repositories
+
+- Z-Studio Desktop: https://github.com/PassByYou888/Z-Studio
+- Z-AgentHub (with RAG): https://github.com/PassByYou888/Z-AgentHub
+- ZSearch Studio: https://github.com/PassByYou888/ZSearch-Studio
+- Z-MediaStudio: https://github.com/PassByYou888/Z-MediaStudio
+- Z.ImLang Studio: https://github.com/PassByYou888/Z-ImLang
+- zCaption Studio (zCaption-LF): https://github.com/PassByYou888/zCaption-LF
+- zWiki-LF: https://github.com/PassByYou888/zWiki-LF
+- zFileTunnel-LF: https://github.com/PassByYou888/zFileTunnel-LF
+- Z-Snap: https://github.com/PassByYou888/Z-Snap
+- zSDCPP-LF (zSDStudio): https://github.com/PassByYou888/zSDCPP-LF
+- zShell (remote execution studio): https://github.com/PassByYou888/zShell
+
 ## Token usage and code statistics
 
 - Source: `src/` has 19 files (14 `.pas` + 1 `.lpr` + 3 `.lfm` + generated `.lpi`), ~11,866 lines, about 374 KB; the largest file is `ZAgentChat.Main.pas` (~4,358 lines). Plus 2 files in `runtime_files/`, 2 build scripts in `tools/`, 1 Inno script in `installer/`.

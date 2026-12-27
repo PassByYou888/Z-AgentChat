@@ -307,6 +307,28 @@ Z-AgentChat 只依赖 OpenAI 兼容端点，任何兼容实现都可以作为后
 - 运行期（安装包自带）：`zagentchat.exe`、内嵌 Python 3.12.7、Z-AgentHub 运行时、llama.cpp `llama-server.exe`、模型下载脚本；无额外系统级依赖（Windows 10/11 x64 自带运行库即可）。
 - 服务依赖：内置 Z-AgentHub 网关或任意 OpenAI 兼容端点；模型来源为本地 llama-server、外部本地服务或 DeepSeek / OpenAI 账号。
 
+## Z 系工具体系与仓库互链
+
+- 工具体系底座：Z-AgentHub（含 Z-AgentHub RAG 信息支持子系统）。
+- 依赖 Z-AgentHub 的工具：Z-AgentHub RAG、Z-AgentChat、ZSearch Studio、zWiki-LF。
+- 层级关系：Z-AgentChat 是最高层应用；其下为中间层 ZSearch Studio；底座为 Z-AgentHub（含 RAG）。
+- 检索链路：Z-AgentChat 触发搜索时，把搜索请求转给 ZSearch Studio；ZSearch Studio 按当前环境决定是否检索 zWiki-LF，并同时把查询转给 Z-AgentHub RAG。
+- 本仓库定位：本仓库是 Z 系工具体系中的最高层应用；触发搜索时把搜索请求转给 ZSearch Studio，由 ZSearch Studio 按环境决定是否检索 zWiki-LF，并把查询转给 Z-AgentHub RAG；依赖底座 Z-AgentHub。
+
+### 其他 Z 系工具仓库
+
+- Z-Studio Desktop：https://github.com/PassByYou888/Z-Studio
+- Z-AgentHub（含 RAG）：https://github.com/PassByYou888/Z-AgentHub
+- ZSearch Studio：https://github.com/PassByYou888/ZSearch-Studio
+- Z-MediaStudio：https://github.com/PassByYou888/Z-MediaStudio
+- Z.ImLang Studio：https://github.com/PassByYou888/Z-ImLang
+- zCaption Studio（zCaption-LF）：https://github.com/PassByYou888/zCaption-LF
+- zWiki-LF：https://github.com/PassByYou888/zWiki-LF
+- zFileTunnel-LF：https://github.com/PassByYou888/zFileTunnel-LF
+- Z-Snap：https://github.com/PassByYou888/Z-Snap
+- zSDCPP-LF（zSDStudio）：https://github.com/PassByYou888/zSDCPP-LF
+- zShell（远程执行工作室）：https://github.com/PassByYou888/zShell
+
 ## Token 用量与代码统计
 
 - 技术体系：单进程原生桌面客户端（LCL），自绘 UI + 工作线程网络请求 + 后台线程进程托管 + 本地 JSON/INI 持久化，不引入 ORM、WebView 或额外 Pascal 库。
